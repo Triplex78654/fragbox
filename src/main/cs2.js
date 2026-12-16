@@ -240,9 +240,10 @@ function saveMatch(m) {
 
 async function processDemoFile(demoPath, extra = {}) {
   const s = settings.load();
-  if (!s.steam.steamId64) throw new Error('Indique ton SteamID64 dans Réglages → CS2.');
+  if (!s.steam.steamId64) await autoConfigure();
+  if (!settings.load().steam.steamId64) throw new Error('Indique ton SteamID64 dans Matchs CS2.');
   log('Analyse de la démo…');
-  const a = analyzeDemo(demoPath, s.steam.steamId64);
+  const a = analyzeDemo(demoPath, settings.load().steam.steamId64);
   const id = extra.id || path.basename(demoPath, '.dem');
   const m = {
     id,
@@ -259,8 +260,28 @@ async function processDemoFile(demoPath, extra = {}) {
   return m;
 }
 
-async function syncMatches() {
+function cs2Running() {
+  return new Promise((resolve) => {
+    execFile('tasklist', ['/FI', 'IMAGENAME eq cs2.exe', '/FO', 'CSV', '/NH'], { windowsHide: true }, (err, out) => {
+      resolve(!err && /cs2\.exe/i.test(String(out)));
+    });
+  });
+}
+
+let syncing = false;
+async function syncMatches({ quiet = false } = {}) {
+  if (syncing) return [];
+  const s = settings.load().steam;
+  if (s.botIsMain && await cs2Running()) {
+    throw new Error('Ferme CS2 pour récupérer tes démos : avec ton compte principal, Steam te déconnecterait de la partie.');
+  }
+  syncing = true;
+  try { return await doSync(quiet); } finally { syncing = false; }
+}
+
+async function doSync(quiet) {
   const codes = await fetchNewShareCodes();
+  if (!codes.length) { if (!quiet) log('Aucun nouveau match.'); return []; }
   if (!codes.length) { log('Aucun nouveau match.'); return []; }
   log(`${codes.length} nouveau(x) match(s) trouvé(s).`);
   const done = [];
@@ -279,6 +300,74 @@ async function syncMatches() {
   }
   disconnectBot();
   return done;
+}
+
+
+// ---------- Configuration automatique ----------
+
+// Trouve le compte Steam connecté sur ce PC (SteamID64 et pseudo), sans rien demander.
+async function detectSteamAccount() {
+  const steam = (await regQuery('HKCU\\Software\\Valve\\Steam', 'SteamPath')).replace(/\//g, '\\');
+  if (!steam) return null;
+  let vdf = '';
+  try { vdf = fs.readFileSync(path.join(steam, 'config', 'loginusers.vdf'), 'utf8'); } catch { return null; }
+  const users = [...vdf.matchAll(/"(\d{17})"\s*\{([^}]*)\}/g)].map((m) => ({
+    steamId64: m[1],
+    name: (m[2].match(/"PersonaName"\s+"([^"]*)"/i) || [])[1] || '',
+    recent: /"MostRecent"\s+"1"/i.test(m[2])
+  }));
+  return users.find((u) => u.recent) || users[0] || null;
+}
+
+async function autoConfigure() {
+  const s = settings.load();
+  if (!s.steam.steamId64) {
+    const acc = await detectSteamAccount();
+    if (acc) {
+      settings.save({ steam: { steamId64: acc.steamId64, playerName: s.steam.playerName || acc.name } });
+      log(`Compte Steam détecté : ${acc.name || acc.steamId64}.`);
+    }
+  }
+}
+
+// Les démos téléchargées depuis CS2 (onglet Regarder) arrivent dans game/csgo/replays : on les analyse toutes seules.
+const seenDemos = new Set();
+async function importReplays() {
+  let root;
+  try { ({ root } = await findCs2()); } catch { return []; }
+  const dir = path.join(root, 'game', 'csgo', 'replays');
+  if (!fs.existsSync(dir)) return [];
+  const known = new Set(listMatches().map((m) => m.demoPath));
+  const added = [];
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.dem'))) {
+    const full = path.join(dir, f);
+    if (known.has(full) || seenDemos.has(full)) continue;
+    seenDemos.add(full);
+    try { added.push(await processDemoFile(full, { id: path.basename(f, '.dem') })); } catch (e) { log(`Démo ${f} ignorée : ${e.message}`); }
+  }
+  return added;
+}
+
+function watchReplays() {
+  findCs2().then(({ root }) => {
+    const dir = path.join(root, 'game', 'csgo', 'replays');
+    fs.mkdirSync(dir, { recursive: true });
+    let timer = null;
+    fs.watch(dir, () => { clearTimeout(timer); timer = setTimeout(() => importReplays(), 8000); });
+  }).catch(() => { /* CS2 pas installé */ });
+}
+
+function startAuto() {
+  autoConfigure().then(importReplays).catch(() => {});
+  watchReplays();
+  const tick = async () => {
+    const s = settings.load().steam;
+    const ready = s.apiKey && s.steamId64 && s.authCode && s.lastShareCode && s.botRefreshToken;
+    if (!ready) return;
+    try { await syncMatches({ quiet: true }); } catch { /* réessaie plus tard */ }
+  };
+  setTimeout(tick, 60 * 1000);
+  setInterval(tick, 30 * 60 * 1000);
 }
 
 // ---------- Rejeu dans CS2 pour filmer les moments forts ----------
@@ -393,5 +482,6 @@ async function recordHighlights(matchId, recorder, onlyIds = null) {
 
 module.exports = {
   events, decodeShareCode, fetchNewShareCodes, syncMatches, processDemoFile, analyzeDemo,
-  listMatches, recordHighlights, connectBot, disconnectBot, setGuardAsker, findCs2
+  listMatches, recordHighlights, connectBot, disconnectBot, setGuardAsker, findCs2,
+  startAuto, importReplays, detectSteamAccount
 };

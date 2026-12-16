@@ -382,27 +382,32 @@ async function viewMatches() {
   const ready = st.apiKey && st.steamId64 && st.authCode && st.lastShareCode;
   const botOk = !!st.botRefreshToken;
 
-  const setup = `<section class="section" aria-labelledby="setupTitle">
-    <h2 id="setupTitle">${ready && botOk ? 'Connexion à Steam' : 'Relier ton compte Steam'}</h2>
-    <p>Fragbox récupère tes matchs Premier, Compétitif et Wingman, télécharge les démos, repère tes kills, puis peut rejouer la démo dans CS2 pour filmer tes moments forts.</p>
-    ${ready && botOk ? '' : `<ol class="steps">
-      <li>Crée ta clé API Steam sur <a href="#" data-ext="https://steamcommunity.com/dev/apikey">steamcommunity.com/dev/apikey</a>.</li>
-      <li>Génère ton code d'authentification de matchs sur <a href="#" data-ext="https://help.steampowered.com/fr/wizard/HelpWithGameIssue/?appid=730&issueid=128">l'aide Steam</a>.</li>
-      <li>Dans CS2, onglet Regarder, Tes matchs : copie le code de partage du match le plus récent.</li>
-      <li>Connecte un compte Steam secondaire (gratuit) qui servira de bot. Évite ton compte principal : il serait déconnecté de CS2.</li>
+  const setup = `<section class="section" aria-labelledby="easyTitle">
+    <h2 id="easyTitle">Le plus simple : depuis CS2</h2>
+    <p>Dans CS2, onglet Regarder, puis Tes matchs : clique sur Télécharger à côté d'un match. Fragbox repère la démo toute seule, trouve tes kills et l'ajoute ici. Aucun réglage n'est nécessaire.</p>
+    <div class="actions"><button class="btn" id="scanReplays">Analyser les démos déjà téléchargées</button></div>
+  </section>
+  <section class="section" aria-labelledby="setupTitle">
+    <h2 id="setupTitle">Tout automatique : chaque match récupéré tout seul</h2>
+    <p>Une fois relié, Fragbox vérifie tes nouveaux matchs toutes les 30 minutes et télécharge les démos sans que tu ouvres CS2.</p>
+    ${ready && botOk ? '<p class="done">Tout est relié. Les nouveaux matchs arrivent tout seuls.</p>' : `<ol class="steps">
+      <li>Crée ta clé API Steam sur <a href="#" data-ext="https://steamcommunity.com/dev/apikey">steamcommunity.com/dev/apikey</a> (nom de domaine : mets « localhost »).</li>
+      <li>Crée ton code d'authentification de matchs sur <a href="#" data-ext="https://help.steampowered.com/fr/wizard/HelpWithGameIssue/?appid=730&issueid=128">l'aide Steam</a>, à la ligne « Accès à l'historique de vos matchs ». Le dernier code de partage est sur la même page.</li>
+      <li>Connecte le compte Steam qui téléchargera les démos : ton compte principal, ou un compte secondaire gratuit.</li>
     </ol>`}
     <div class="fields">
       <label class="field">Clé API Steam<input type="password" id="sApi" value="${esc(st.apiKey)}" autocomplete="off"></label>
-      <label class="field">Ton SteamID64<input type="text" id="sId" value="${esc(st.steamId64)}" placeholder="7656119…"><small>Visible sur ton profil via steamid.io.</small></label>
+      <label class="field">Ton SteamID64<input type="text" id="sId" value="${esc(st.steamId64)}" placeholder="7656119…"><small>${st.steamId64 ? 'Détecté automatiquement sur ce PC.' : 'Lance Steam une fois : il sera détecté tout seul.'}</small></label>
       <label class="field">Code d'authentification<input type="password" id="sAuth" value="${esc(st.authCode)}" placeholder="XXXX-XXXXX-XXXX" autocomplete="off"></label>
       <label class="field">Dernier code de partage connu<input type="text" id="sCode" value="${esc(st.lastShareCode)}" placeholder="CSGO-xxxxx-xxxxx-xxxxx-xxxxx-xxxxx"></label>
     </div>
     <div class="actions"><button class="btn" id="saveSteam">Enregistrer</button></div>
     <div class="fields">
-      <label class="field">Compte Steam du bot<input type="text" id="bUser" value="${esc(st.botUser)}" autocomplete="off"></label>
-      <label class="field">Mot de passe du bot<input type="password" id="bPass" autocomplete="off"><small>Utilisé une fois pour se connecter, jamais enregistré.</small></label>
+      <label class="field">Compte Steam qui télécharge les démos<input type="text" id="bUser" value="${esc(st.botUser)}" autocomplete="off"></label>
+      <label class="field">Mot de passe de ce compte<input type="password" id="bPass" autocomplete="off"><small>Utilisé une seule fois pour se connecter, jamais enregistré.</small></label>
     </div>
-    <div class="actions"><button class="btn" id="botLogin">${botOk ? 'Reconnecter le bot' : 'Connecter le bot'}</button>${botOk ? '<span class="done">Bot connecté</span>' : ''}</div>
+    <label class="check"><input type="checkbox" id="bMain" ${st.botIsMain ? 'checked' : ''}> C'est mon compte principal (les démos se téléchargent seulement quand CS2 est fermé)</label>
+    <div class="actions"><button class="btn" id="botLogin">${botOk ? 'Reconnecter ce compte' : 'Connecter ce compte'}</button>${botOk ? '<span class="done">Compte connecté</span>' : ''}</div>
   </section>`;
 
   const matches = state.matches.map((m) => `<article class="match" aria-labelledby="m-${esc(m.id)}">
@@ -431,22 +436,26 @@ async function viewMatches() {
       <button class="btn primary" id="sync" ${ready && botOk ? '' : 'disabled'}>Chercher mes nouveaux matchs</button>
     </div>
     <div class="log" id="log">${state.log.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
-    ${matches || '<div class="empty"><h2>Aucun match pour l\'instant</h2><p>Relie ton compte Steam ci-dessous, ou importe un fichier .dem déjà téléchargé.</p></div>'}
+    ${matches || '<div class="empty"><h2>Aucun match pour l\'instant</h2><p>Télécharge un match dans CS2 (onglet Regarder) ou relie ton compte Steam ci-dessous.</p></div>'}
     <div class="form">${setup}</div>
   </div>`;
 
   bindCommon();
   $$('[data-ext]').forEach((a) => a.onclick = (e) => { e.preventDefault(); api.call('app:openExternal', a.dataset.ext); });
   $('#importDemo').onclick = importDemo;
+  $('#scanReplays').onclick = async () => {
+    const r = await act(() => api.call('cs2:importReplays'), (x) => (x.length ? `${x.length} match(s) ajouté(s).` : 'Aucune nouvelle démo dans CS2.'));
+    if (r) { await loadMatches(); viewMatches(); }
+  };
   $('#saveSteam').onclick = async () => {
     await saveSettings({ steam: { apiKey: $('#sApi').value.trim(), steamId64: $('#sId').value.trim(), authCode: $('#sAuth').value.trim(), lastShareCode: $('#sCode').value.trim() } }, 'Infos Steam enregistrées.');
     viewMatches();
   };
   $('#botLogin').onclick = async () => {
     const user = $('#bUser').value.trim(); const password = $('#bPass').value;
-    if (!user || !password) return toast('Indique le compte et le mot de passe du bot.', 'err');
+    if (!user || !password) return toast('Indique le nom de compte et le mot de passe.', 'err');
     $('#botLogin').disabled = true; $('#botLogin').textContent = 'Connexion…';
-    const ok = await act(() => api.call('cs2:botLogin', { user, password }), 'Bot connecté à CS2.');
+    const ok = await act(() => api.call('cs2:botLogin', { user, password, isMain: $('#bMain').checked }), 'Compte connecté.');
     state.settings = await api.call('settings:get');
     if (ok) viewMatches(); else { $('#botLogin').disabled = false; $('#botLogin').textContent = 'Connecter le bot'; }
   };
@@ -725,8 +734,8 @@ function setUpdateUi(u) {
   $('#updateBar > div').style.width = `${Math.round((u.progress || 0) * 100)}%`;
   if (u.status === 'available') {
     $('#updateTitle').textContent = `Version ${u.latest} disponible`;
-    $('#updateSub').textContent = u.installable ? 'Tu as la version ' + u.current + '.' : 'Télécharge la nouvelle version sur GitHub.';
-    btn.textContent = u.installable ? 'Mettre à jour' : 'Télécharger';
+    $('#updateSub').textContent = u.error ? u.error : `Tu as la version ${u.current}. Un clic suffit, Fragbox redémarre tout seul.`;
+    btn.textContent = 'Mettre à jour';
     btn.disabled = false;
   } else if (u.status === 'downloading') {
     $('#updateTitle').textContent = `Téléchargement de la ${u.latest}`;
@@ -734,9 +743,9 @@ function setUpdateUi(u) {
     btn.textContent = 'Téléchargement…';
     btn.disabled = true;
   } else {
-    $('#updateTitle').textContent = `Version ${u.latest} prête`;
-    $('#updateSub').textContent = 'Fragbox va redémarrer pour l\'installer.';
-    btn.textContent = 'Redémarrer et installer';
+    $('#updateTitle').textContent = 'Installation…';
+    $('#updateSub').textContent = 'Fragbox redémarre sur la nouvelle version.';
+    btn.textContent = 'Redémarrer maintenant';
     btn.disabled = false;
   }
   if (state.view === 'settings') { const v = $('#updateStatus'); if (v) v.textContent = updateText(u); }
@@ -751,10 +760,12 @@ function updateText(u) {
   }[u.status] || '';
 }
 
-$('#updateBtn').onclick = () => {
+// Un seul clic : télécharge, puis installe et redémarre dès que c'est prêt.
+$('#updateBtn').onclick = async () => {
   const u = state.update || {};
-  if (u.status === 'ready') api.call('update:install');
-  else act(() => api.call('update:download'));
+  if (u.status === 'ready') return api.call('update:install');
+  const r = await act(() => api.call('update:download'));
+  if (r && r.status === 'ready') api.call('update:install');
 };
 api.on('update:state', setUpdateUi);
 
@@ -781,7 +792,10 @@ api.on('cs2:log', (m) => {
   const el = $('#log');
   if (el) { el.insertAdjacentHTML('beforeend', `<div>${esc(state.log[state.log.length - 1])}</div>`); el.scrollTop = el.scrollHeight; }
 });
-api.on('cs2:matches', (m) => { state.matches = m; });
+api.on('cs2:matches', (m) => {
+  state.matches = m;
+  if (state.view === 'matches' && !document.activeElement?.matches('input')) viewMatches();
+});
 api.on('cs2:guard', guardBox);
 api.on('progress', ({ job, p }) => {
   const bar = { export: '#exportBar', movie: '#mBar', voice: '#voiceBar' }[job];

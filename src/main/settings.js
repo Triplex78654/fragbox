@@ -26,6 +26,7 @@ const DEFAULTS = {
     lastShareCode: '',
     botUser: '',
     botRefreshToken: '',
+    botIsMain: false,
     playerName: ''
   },
   cs2Path: '',                 // vide = détection automatique

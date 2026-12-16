@@ -188,8 +188,9 @@ handle('cs2:importDemo', async () => {
   return cs2.processDemoFile(r.filePaths[0]);
 });
 handle('cs2:record', (matchId, ids) => cs2.recordHighlights(matchId, recorder, ids));
-handle('cs2:botLogin', async ({ user, password }) => {
-  settings.save({ steam: { botUser: user, botRefreshToken: '' } });
+handle('cs2:importReplays', () => cs2.importReplays());
+handle('cs2:botLogin', async ({ user, password, isMain }) => {
+  settings.save({ steam: { botUser: user, botRefreshToken: '', botIsMain: !!isMain } });
   cs2.disconnectBot();
   await cs2.connectBot({ password });
   cs2.disconnectBot();
@@ -257,6 +258,7 @@ app.whenReady().then(() => {
   recorder.watchGames();
   createDesktopShortcut();
   updater.init();
+  cs2.startAuto();
   if (!settings.load().recordOnlyInGame) recorder.start();
   app.setLoginItemSettings({ openAtLogin: false });
 });

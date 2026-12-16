@@ -200,3 +200,4 @@ dialog form { display: flex; flex-direction: column; gap: 14px; }
 
 .update-card { padding: 14px; border-radius: 8px; border: 1px solid var(--accent); background: rgba(245, 184, 61, .08); display: flex; flex-direction: column; gap: 8px; }
 .update-title { font-size: 13px; font-weight: 700; color: var(--accent); }
+[hidden] { display: none !important; }

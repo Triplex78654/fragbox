@@ -1,22 +1,29 @@
-// Mises à jour : l'app regarde les versions publiées sur GitHub et propose de s'installer elle-même.
-// La version installée (installateur) se met à jour toute seule ; la version zip ouvre la page de téléchargement.
-const { app, shell } = require('electron');
+// Mises à jour : l'app regarde la dernière version publiée sur GitHub.
+// Un clic télécharge la mise à jour, un second redémarre Fragbox sur la nouvelle version.
+// Version installée : electron-updater. Version zip : on télécharge l'installateur et on l'exécute en silence,
+// ce qui installe Fragbox proprement (avec mises à jour automatiques ensuite) puis la relance.
+const { app } = require('electron');
 const { EventEmitter } = require('events');
+const { spawn } = require('child_process');
+const { Readable } = require('stream');
+const { pipeline } = require('stream/promises');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const REPO = 'Triplex78654/fragbox';
 const events = new EventEmitter();
-let state = { status: 'idle', current: app.getVersion(), latest: null, progress: 0, installable: false, error: '' };
+let state = { status: 'idle', current: app.getVersion(), latest: null, progress: 0, error: '' };
 let updater = null;
+let setupUrl = null;
+let setupFile = null;
 
 const set = (patch) => { state = { ...state, ...patch }; events.emit('state', state); };
 
-// Installée par l'installateur si le désinstalleur est présent à côté de l'exe.
+// Installée par l'installateur si le désinstalleur est à côté de l'exe.
 function isInstalled() {
   try {
-    const dir = path.dirname(process.execPath);
-    return fs.readdirSync(dir).some((f) => /^Uninstall .*\.exe$/i.test(f));
+    return fs.readdirSync(path.dirname(process.execPath)).some((f) => /^Uninstall .*\.exe$/i.test(f));
   } catch { return false; }
 }
 
@@ -34,11 +41,11 @@ function init() {
     updater = autoUpdater;
     updater.autoDownload = false;
     updater.autoInstallOnAppQuit = true;
-    updater.on('update-available', (i) => set({ status: 'available', latest: i.version, installable: true }));
+    updater.on('update-available', (i) => set({ status: 'available', latest: i.version }));
     updater.on('update-not-available', () => set({ status: 'uptodate' }));
     updater.on('download-progress', (p) => set({ status: 'downloading', progress: p.percent / 100 }));
     updater.on('update-downloaded', () => set({ status: 'ready', progress: 1 }));
-    updater.on('error', (e) => set({ status: 'error', error: e.message.split('\n')[0] }));
+    updater.on('error', (e) => set({ status: 'error', error: String(e.message).split('\n')[0] }));
   }
   check();
   setInterval(check, 3 * 60 * 60 * 1000);
@@ -52,8 +59,13 @@ async function check() {
     const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
     if (!res.ok) throw new Error(`GitHub a répondu ${res.status}`);
     const rel = await res.json();
-    if (newer(rel.tag_name, app.getVersion())) set({ status: 'available', latest: rel.tag_name.replace(/^v/, ''), installable: false, url: rel.html_url });
-    else set({ status: 'uptodate' });
+    const asset = (rel.assets || []).find((a) => /Setup.*\.exe$/i.test(a.name));
+    if (asset && newer(rel.tag_name, app.getVersion())) {
+      setupUrl = asset.browser_download_url;
+      set({ status: 'available', latest: rel.tag_name.replace(/^v/, '') });
+    } else {
+      set({ status: 'uptodate' });
+    }
   } catch (e) {
     set({ status: 'error', error: e.message });
   }
@@ -61,17 +73,33 @@ async function check() {
 }
 
 async function download() {
-  if (!updater) { shell.openExternal(state.url || `https://github.com/${REPO}/releases/latest`); return state; }
+  if (state.status !== 'available') return state;
   set({ status: 'downloading', progress: 0 });
-  await updater.downloadUpdate();
+  try {
+    if (updater) { await updater.downloadUpdate(); set({ status: 'ready', progress: 1 }); return state; }
+    const res = await fetch(setupUrl);
+    if (!res.ok) throw new Error(`Téléchargement impossible (${res.status}).`);
+    const total = Number(res.headers.get('content-length')) || 0;
+    let got = 0;
+    setupFile = path.join(os.tmpdir(), `Fragbox-Setup-${state.latest}.exe`);
+    const src = Readable.fromWeb(res.body);
+    src.on('data', (c) => { got += c.length; if (total) set({ progress: got / total }); });
+    await pipeline(src, fs.createWriteStream(setupFile));
+    set({ status: 'ready', progress: 1 });
+  } catch (e) {
+    set({ status: 'available', error: e.message });
+    throw e;
+  }
   return state;
 }
 
 function install() {
-  if (updater && state.status === 'ready') {
-    app.isQuitting = true;
-    setImmediate(() => updater.quitAndInstall(false, true));
-  }
+  if (state.status !== 'ready') return;
+  if (updater) { setImmediate(() => updater.quitAndInstall(true, true)); return; }
+  // Installation silencieuse, puis l'installateur relance Fragbox tout seul.
+  const child = spawn(setupFile, ['/S', '--force-run'], { detached: true, stdio: 'ignore' });
+  child.unref();
+  setTimeout(() => app.quit(), 300);
 }
 
 module.exports = { init, check, download, install, events, getState: () => state };
