@@ -381,7 +381,7 @@ const killSel = new Map();
 function selOf(m) {
   if (!killSel.has(m.id)) {
     const done = new Set((m.recorded || []).flatMap((r) => r.ticks || []));
-    const pre = (m.highlights || []).flatMap((h) => h.ticks || []).filter((t) => !done.has(t));
+    const pre = (m.killList || []).map((k) => k.tick).filter((t) => !done.has(t));
     killSel.set(m.id, new Set(pre));
   }
   return killSel.get(m.id);
@@ -405,45 +405,67 @@ function matchRow(m) {
   </article>`;
 }
 
+// Clips filmés de ce match, dans l'ordre du match, chacun relié à ses kills.
+function matchClips(m) {
+  return (m.recorded || []).filter((r) => r.file && state.clips.some((c) => c.file === r.file))
+    .sort((x, y) => Math.min(...(x.ticks || [0])) - Math.min(...(y.ticks || [0])));
+}
+
 function matchDetail(m) {
+  const clips = matchClips(m);
+  const choosing = state.choosing === m.id;
   const sel = selOf(m);
-  const done = new Set((m.recorded || []).flatMap((r) => r.ticks || []));
+  const clipOfTick = new Map();
+  clips.forEach((c, i) => (c.ticks || []).forEach((t, j) => clipOfTick.set(t, { i, offset: (c.killOffsets || [])[j] || 0 })));
+  const cur = Math.min(state.playIdx?.[m.id] ?? 0, Math.max(0, clips.length - 1));
+
+  const player = clips.length
+    ? `<div class="mplayer">
+        <video id="mvideo" data-match="${esc(m.id)}" src="${fileUrl(clips[cur].file)}" controls preload="metadata"></video>
+        <div class="mplayer-bar"><span><b>${esc(clips[cur].tag || 'Kill')}</b>, manche ${clips[cur].round || ''}</span>
+          <span class="sub">Clip ${cur + 1} sur ${clips.length}, enchaînés automatiquement</span>
+          <span class="spacer"></span>
+          ${m.movie ? `<button class="btn small" data-reveal="${esc(m.movie)}">Vidéo complète du match</button>` : ''}
+        </div>
+      </div>`
+    : `<div class="mplayer empty-player">
+        <div><h3>La vidéo de ce match n'est pas encore créée</h3>
+        <p>Fragbox ouvre CS2, rejoue la démo à la première personne et filme ${choosing ? 'les kills que tu coches' : `tes ${m.kills} kills`}. Compte environ ${Math.max(1, Math.round(((choosing ? sel.size : m.kills) * 12 + 40) / 60))} min, sans toucher au PC.</p></div>
+        <div class="actions">
+          <button class="btn primary" data-record="${esc(m.id)}" ${m.demoPath ? '' : 'disabled'}>Créer la vidéo de mes kills</button>
+          <button class="btn" data-choose="${esc(m.id)}">${choosing ? 'Prendre tous mes kills' : 'Choisir les kills'}</button>
+        </div>
+        ${m.demoPath ? '' : '<p class="sub">La démo de ce match a été supprimée.</p>'}
+      </div>`;
+
   const byRound = new Map();
   for (const k of m.killList || []) {
     if (!byRound.has(k.round)) byRound.set(k.round, []);
     byRound.get(k.round).push(k);
   }
-  const rounds = m.rounds || [];
-  const strip = rounds.length ? `<div class="rounds" role="img" aria-label="Manches gagnées et perdues">${rounds.map((r) =>
-    `<span class="rd ${r.won === true ? 'w' : r.won === false ? 'l' : ''}" title="Manche ${r.round}${r.kills ? `, ${r.kills} kill${r.kills > 1 ? 's' : ''}` : ''}">${r.kills ? `<i>${r.kills}</i>` : ''}</span>`).join('')}</div>` : '';
-  const hls = (m.highlights || []).length ? `<div class="hl-tiles">${m.highlights.map((h) => {
-    const all = (h.ticks || []).every((t) => sel.has(t));
-    return `<button class="hl-tile${all ? ' on' : ''}" data-hl-pick="${esc(m.id)}|${h.round}" aria-pressed="${all}">
-      <span class="pill${h.tag === 'Ace' ? ' ace' : ''}">${esc(h.tag)}</span>
-      <b>Manche ${h.round}</b><span class="sub">${esc(h.weapon)}</span></button>`;
-  }).join('')}</div>` : '<p class="sub" style="margin:0">Pas de multi-kill ni de clutch dans ce match : choisis tes kills un par un ci-dessous.</p>';
-  const kills = [...byRound.entries()].map(([round, list]) => `<div class="kround">
-    <span class="kround-n">Manche ${round}</span>
-    <div class="kround-list">${list.map((k) => `<label class="kill${done.has(k.tick) ? ' done' : ''}">
-      <input type="checkbox" data-kill="${esc(m.id)}|${k.tick}" ${sel.has(k.tick) ? 'checked' : ''}>
-      <span class="w">${esc(k.weapon)}</span>${k.headshot ? '<span class="hs">HS</span>' : ''}${k.wallbang ? '<span class="tagx">À travers</span>' : ''}${k.noscope ? '<span class="tagx">No-scope</span>' : ''}
-      <span class="victim">${esc(k.victim)}</span>${done.has(k.tick) ? '<span class="done">Filmé</span>' : ''}</label>`).join('')}</div>
-  </div>`).join('');
-  const n = sel.size;
+  const result = new Map((m.rounds || []).map((r) => [r.round, r.won]));
+  const hlOf = new Map((m.highlights || []).map((h) => [h.round, h.tag]));
+  const rows = [...byRound.entries()].map(([round, list]) => {
+    const won = result.get(round);
+    return `<div class="kr ${won === true ? 'w' : won === false ? 'l' : ''}">
+      <span class="kr-n"><b>${round}</b><span>${won === true ? 'Gagnée' : won === false ? 'Perdue' : ''}</span></span>
+      <div class="kr-feed">${list.map((k) => {
+        const c = clipOfTick.get(k.tick);
+        const box = choosing ? `<input type="checkbox" data-kill="${esc(m.id)}|${k.tick}" ${sel.has(k.tick) ? 'checked' : ''} aria-label="Garder ce kill">` : '';
+        const inner = `${box}<span class="you">Toi</span><span class="w">${esc(k.weapon)}</span>${k.headshot ? '<span class="hs">HS</span>' : ''}${k.wallbang ? '<span class="tagx">à travers</span>' : ''}${k.noscope ? '<span class="tagx">no-scope</span>' : ''}<span class="victim">${esc(k.victim)}</span>${c ? '<svg viewBox="0 0 24 24" class="pl" aria-hidden="true"><path d="M7 4l14 8-14 8z"/></svg>' : ''}`;
+        return c && !choosing
+          ? `<button class="kf playable" data-play="${esc(m.id)}|${c.i}|${c.offset}" aria-label="Revoir ce kill">${inner}</button>`
+          : `<label class="kf">${inner}</label>`;
+      }).join('')}</div>
+      ${hlOf.get(round) ? `<span class="pill${hlOf.get(round) === 'Ace' ? ' ace' : ''}">${esc(hlOf.get(round))}</span>` : '<span></span>'}
+    </div>`;
+  }).join('');
+
   return `<div class="mdetail">
-    ${strip}
-    <h3 class="mh">Moments forts</h3>
-    ${hls}
-    <h3 class="mh">Tous tes kills</h3>
-    ${kills ? `<div class="klist">${kills}</div>` : '<p class="sub">Aucun kill trouvé dans ce match. Si ton SteamID a changé, vérifie-le dans le panneau Steam plus bas.</p>'}
-    <div class="make-bar">
-      <span><b>${n}</b> kill${n > 1 ? 's' : ''} choisi${n > 1 ? 's' : ''}</span>
-      <label class="check"><input type="checkbox" id="combine-${esc(m.id)}" ${n > 1 ? 'checked' : ''}> Assembler en une vidéo du match</label>
-      <span class="spacer"></span>
-      ${m.demoPath ? '' : '<span class="sub">La démo a été supprimée.</span>'}
-      <button class="btn primary" data-record="${esc(m.id)}" ${n && m.demoPath ? '' : 'disabled'}>Créer la vidéo</button>
-    </div>
-    <p class="sub" style="margin:0">CS2 s'ouvre, rejoue la démo à la première personne et filme chaque kill. Ne touche à rien pendant le tournage.</p>
+    ${player}
+    <div class="kr-head"><h3 class="mh">Tes kills, manche par manche</h3>${clips.length ? `<button class="btn small" data-choose="${esc(m.id)}">${choosing ? 'Annuler' : 'Filmer d\'autres kills'}</button>` : ''}</div>
+    ${rows ? `<div class="krounds">${rows}</div>` : '<p class="sub">Aucun kill trouvé dans ce match.</p>'}
+    ${choosing && clips.length ? `<div class="make-bar"><span><b>${sel.size}</b> kill${sel.size > 1 ? 's' : ''} choisi${sel.size > 1 ? 's' : ''}</span><span class="spacer"></span><button class="btn primary" data-record="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'}>Filmer ces kills</button></div>` : ''}
   </div>`;
 }
 
@@ -505,6 +527,28 @@ async function viewMatches() {
     if (c.checked) sel.add(+tick); else sel.delete(+tick);
     const y = main.scrollTop; viewMatches(); main.scrollTop = y;
   });
+  $$('[data-choose]').forEach((b) => b.onclick = () => {
+    const id = b.dataset.choose;
+    state.choosing = state.choosing === id ? null : id;
+    if (state.choosing !== id) killSel.delete(id);
+    const y = main.scrollTop; viewMatches(); main.scrollTop = y;
+  });
+  $$('[data-reveal]').forEach((b) => b.onclick = () => api.call('lib:reveal', b.dataset.reveal));
+  const mv = $('#mvideo');
+  if (mv) {
+    mv.onended = () => {
+      const m = state.matches.find((x) => x.id === mv.dataset.match);
+      const n = matchClips(m).length; const i = state.playIdx?.[m.id] ?? 0;
+      if (i + 1 < n) { state.playIdx = { ...state.playIdx, [m.id]: i + 1 }; const y = main.scrollTop; viewMatches(); main.scrollTop = y; $('#mvideo')?.play(); }
+    };
+  }
+  $$('[data-play]').forEach((b) => b.onclick = () => {
+    const [id, i, off] = b.dataset.play.split('|');
+    state.playIdx = { ...state.playIdx, [id]: +i };
+    const y = main.scrollTop; viewMatches(); main.scrollTop = y;
+    const v = $('#mvideo');
+    if (v) { v.currentTime = Math.max(0, +off - 2); v.play(); v.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+  });
   $$('[data-hl-pick]').forEach((b) => b.onclick = () => {
     const [id, round] = b.dataset.hlPick.split('|');
     const m = state.matches.find((x) => x.id === id); const sel = selOf(m);
@@ -540,10 +584,10 @@ async function viewMatches() {
     const m = state.matches.find((x) => x.id === id);
     const ticks = [...selOf(m)];
     if (!ticks.length) return toast('Choisis au moins un kill.', 'err');
-    const combine = $(`#combine-${CSS.escape(id)}`)?.checked;
+    const combine = true;
     b.disabled = true; b.textContent = 'Tournage en cours…';
     const r = await act(() => api.call('cs2:record', id, { ticks, combine }), (x) => (x.movie ? 'La vidéo du match est prête dans Frag movies.' : 'Tournage terminé : tes clips sont dans la bibliothèque.'));
-    killSel.delete(id);
+    killSel.delete(id); state.choosing = null; state.playIdx = { ...state.playIdx, [id]: 0 };
     await loadMatches(); await loadClips();
     if (r && r.movie) { state.movies = await api.call('movie:list'); api.call('lib:reveal', r.movie); }
     viewMatches();

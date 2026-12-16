@@ -548,7 +548,7 @@ async function recordKills(matchId, recorder, { ticks, combine = false } = {}) {
         }
       });
       files.push(file);
-      m.recorded = [...(m.recorded || []), { id: h.id, ticks: h.kills.map((k) => k.tick), file }];
+      m.recorded = [...(m.recorded || []), { id: h.id, round: h.round, tag: h.tag, ticks: h.kills.map((k) => k.tick), killOffsets: h.killOffsets, file }];
       saveMatch(m);
     } catch (e) { log(`Clip raté : ${e.message}`); }
   }
@@ -563,6 +563,7 @@ async function recordKills(matchId, recorder, { ticks, combine = false } = {}) {
     const date = new Date(m.playedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
     movie = await editor.fragMovie({ files, title: `${m.map}, ${date}` }, recorder.encoder || 'libx264');
   }
+  if (movie) { m.movie = movie; saveMatch(m); }
   if (!s.keepDemos) {
     try { fs.unlinkSync(m.demoPath); fs.unlinkSync(path.join(destDir, `${m.id}.dem`)); m.demoPath = null; saveMatch(m); } catch { /* déjà supprimée */ }
   }

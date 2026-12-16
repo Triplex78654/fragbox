@@ -254,3 +254,30 @@ dialog form { display: flex; flex-direction: column; gap: 14px; }
 .setup { border-top: 1px solid var(--line); padding-top: 18px; }
 .setup summary { cursor: pointer; font-family: var(--display); font-size: 20px; font-weight: 600; margin-bottom: 18px; }
 @media (max-width: 1100px) { .mrow-head { grid-template-columns: 110px 1fr 120px 100px 24px; } .mrow-head .kda:nth-of-type(2), .mrow-tags { display: none; } }
+
+/* Lecteur du match et kills par manche */
+.mplayer { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; }
+.mplayer video { width: 100%; max-height: 62vh; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; }
+.mplayer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.empty-player { margin-top: 14px; padding: 28px; border-radius: 8px; background: #161920; border: 1px dashed var(--line-2); align-items: flex-start; gap: 16px; }
+.empty-player h3 { font-size: 20px; }
+.empty-player p { margin: 6px 0 0; color: var(--text-2); line-height: 1.6; max-width: 64ch; }
+.kr-head { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.krounds { display: flex; flex-direction: column; gap: 4px; }
+.kr { display: grid; grid-template-columns: 84px 1fr auto; gap: 14px; align-items: center; padding: 8px 12px; border-radius: 6px; background: #161920; border-left: 3px solid var(--line-2); }
+.kr.w { border-left-color: var(--ok); }
+.kr.l { border-left-color: var(--kill); }
+.kr-n { display: flex; flex-direction: column; gap: 1px; }
+.kr-n b { font-family: var(--display); font-size: 18px; }
+.kr-n span { font-size: 11.5px; color: var(--faint); }
+.kr-feed { display: flex; flex-wrap: wrap; gap: 6px; }
+.kf { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 3px; background: rgba(12, 13, 16, .74); border: 1px solid var(--kill); color: var(--text); font-size: 13px; font-weight: 600; }
+.kf .you { color: var(--text); }
+.kf .w { color: #C9CCD4; }
+.kf .hs { color: var(--accent); font-size: 12px; }
+.kf .tagx { color: var(--muted); font-weight: 500; font-size: 12px; }
+.kf .victim { color: #FF9DA0; }
+.kf input { width: 15px; height: 15px; margin: 0; accent-color: var(--kill); }
+.kf.playable { cursor: pointer; }
+.kf.playable:hover { background: rgba(229, 72, 77, .15); }
+.kf .pl { width: 12px; height: 12px; fill: var(--text); stroke: none; }
