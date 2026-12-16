@@ -347,14 +347,22 @@ async function syncMatches({ quiet = false } = {}) {
 }
 
 async function doSync(quiet) {
-  const codes = await fetchNewShareCodes();
-  if (!codes.length) { if (!quiet) log('Aucun nouveau match.'); return []; }
-  if (!codes.length) { log('Aucun nouveau match.'); return []; }
-  log(`${codes.length} nouveau(x) match(s) trouvé(s).`);
+  const fresh = await fetchNewShareCodes();
+  const st = settings.load().steam;
+  const codes = [...new Set([...(st.pendingCodes || []), ...fresh])]
+    .filter((c) => !listMatches().some((m) => m.id === decodeShareCode(c).matchId));
+  if (!codes.length) { if (!quiet) log('Aucun nouveau match.'); settings.save({ steam: { pendingCodes: [] } }); return []; }
+  if (!st.botRefreshToken) {
+    // Sans compte connecté, on garde les matchs de côté au lieu de les perdre.
+    settings.save({ steam: { pendingCodes: codes } });
+    log(`${codes.length} match(s) trouvé(s). Pour télécharger leurs démos, connecte un compte Steam dans « Récupération des matchs ».`);
+    return [];
+  }
+  log(`${codes.length} match(s) à récupérer.`);
   const done = [];
+  const keep = [];
   for (const code of codes) {
     const { matchId } = decodeShareCode(code);
-    if (listMatches().some((m) => m.id === matchId)) continue;
     try {
       log(`Récupération de la démo ${code}…`);
       const { url, time } = await demoUrlFor(code);
@@ -362,9 +370,11 @@ async function doSync(quiet) {
       await downloadDemo(url, demo);
       done.push(await processDemoFile(demo, { id: matchId, shareCode: code, playedAt: time }));
     } catch (e) {
-      log(`Match ${code} ignoré : ${e.message}`);
+      log(`Match ${code} : ${e.message}`);
+      if (!/expirent|ne garde plus/.test(e.message)) keep.push(code);
     }
   }
+  settings.save({ steam: { pendingCodes: keep } });
   disconnectBot();
   return done;
 }
@@ -439,12 +449,92 @@ function startAuto() {
   watchReplays();
   const tick = async () => {
     const s = settings.load().steam;
-    const ready = s.apiKey && s.steamId64 && s.authCode && s.lastShareCode && s.botRefreshToken;
+    const ready = s.apiKey && s.steamId64 && s.authCode && s.lastShareCode;
     if (!ready) return;
     try { await syncMatches({ quiet: true }); } catch { /* réessaie plus tard */ }
   };
   setTimeout(tick, 60 * 1000);
   setInterval(tick, 30 * 60 * 1000);
+}
+
+
+// ---------- Revoir un match en 2D, sans lancer le jeu ----------
+
+const REPLAY_VERSION = 1;
+const STEP = 16; // un échantillon tous les 16 ticks (4 par seconde), lissé à l'affichage
+
+async function replayData(matchId) {
+  const m = listMatches().find((x) => x.id === matchId);
+  if (!m) throw new Error('Match introuvable.');
+  const dir = path.join(dataDir(), 'replays');
+  fs.mkdirSync(dir, { recursive: true });
+  const cache = path.join(dir, `${m.id}.json`);
+  let root = null;
+  try { ({ root } = await findCs2()); } catch { /* pas de CS2 : pas de radar */ }
+  const { radar } = require('./mapImages');
+  if (fs.existsSync(cache)) {
+    try {
+      const c = JSON.parse(fs.readFileSync(cache, 'utf8'));
+      if (c.version === REPLAY_VERSION) return { ...c, radar: radar(c.mapCode || m.map, root) };
+    } catch { /* on refait */ }
+  }
+  if (!m.demoPath || !fs.existsSync(m.demoPath)) throw new Error('La démo de ce match a été supprimée : impossible de le revoir.');
+  log(`Préparation du replay 2D de ${m.map}…`);
+  const parser = require('@laihoe/demoparser2');
+  const f = m.demoPath;
+  const header = parser.parseHeader(f) || {};
+  const NADES = { smokegrenade_detonate: 'smoke', inferno_startburn: 'fire', flashbang_detonate: 'flash', hegrenade_detonate: 'he' };
+  const all = (parser.parseEvents(f, ['round_freeze_end', 'round_end', 'round_start', 'player_death', 'bomb_planted', 'bomb_defused', 'bomb_exploded', ...Object.keys(NADES)], ['X', 'Y']) || [])
+    .sort((a, b) => a.tick - b.tick);
+  const of = (name) => all.filter((e) => e.event_name === name);
+  const freeze = of('round_freeze_end');
+  const ends = of('round_end');
+  const starts = of('round_start');
+  if (!ends.length) throw new Error('Cette démo ne contient aucune manche.');
+  const first = Math.max(0, (freeze[0]?.tick || ends[0].tick) - 64 * 10);
+  const last = ends[ends.length - 1].tick + 64 * 4;
+  const ticks = [];
+  for (let t = first; t <= last; t += STEP) ticks.push(t);
+  const rows = parser.parseTicks(f, ['X', 'Y', 'yaw', 'health', 'team_num', 'is_alive'], ticks) || [];
+
+  const players = [];
+  const idx = new Map();
+  for (const r of rows) {
+    const id = String(r.steamid);
+    if (!idx.has(id) && Number(r.team_num) >= 2) { idx.set(id, players.length); players.push({ id, name: r.name || '?' }); }
+  }
+  const byTick = new Map();
+  for (const r of rows) {
+    const i = idx.get(String(r.steamid));
+    if (i === undefined) continue;
+    if (!byTick.has(r.tick)) byTick.set(r.tick, new Array(players.length).fill(null));
+    const alive = r.is_alive && r.health > 0;
+    byTick.get(r.tick)[i] = [Math.round(r.X), Math.round(r.Y), Math.round(r.yaw || 0), alive ? r.health : 0, Number(r.team_num)];
+  }
+  const frames = ticks.map((t) => (byTick.get(t) || []).map((p) => p || 0));
+
+  const sid = (v) => idx.get(String(v));
+  const kills = of('player_death')
+    .filter((d) => sid(d.user_steamid) !== undefined)
+    .map((d) => ({ t: d.tick, a: sid(d.attacker_steamid) ?? -1, v: sid(d.user_steamid), w: weaponName(d.weapon), hs: !!d.headshot }));
+  const nades = all.filter((e) => NADES[e.event_name] && e.x !== undefined)
+    .map((e) => ({ t: e.tick, type: NADES[e.event_name], x: Math.round(e.x), y: Math.round(e.y) }));
+  const bomb = all.filter((e) => /^bomb_(planted|defused|exploded)$/.test(e.event_name))
+    .map((e) => ({ t: e.tick, type: e.event_name.replace('bomb_', ''), x: Math.round(e.user_X ?? 0), y: Math.round(e.user_Y ?? 0) }));
+  const rounds = ends.map((e, i) => {
+    const prevEnd = i ? ends[i - 1].tick : first;
+    const start = (starts.find((s) => s.tick >= prevEnd && s.tick < e.tick) || {}).tick || prevEnd;
+    const live = (freeze.find((s) => s.tick >= prevEnd && s.tick < e.tick) || {}).tick || start;
+    return { n: i + 1, start, live, end: e.tick + 64 * 3, winner: e.winner === 'CT' || e.winner === 3 ? 3 : 2 };
+  });
+  const me = String(settings.load().steam.steamId64 || '');
+  const out = {
+    version: REPLAY_VERSION, matchId: m.id, map: m.map, mapCode: header.map_name || m.map,
+    tickrate: 64, first, step: STEP, me: idx.has(me) ? idx.get(me) : -1,
+    players, frames, kills, nades, bomb, rounds
+  };
+  fs.writeFileSync(cache, JSON.stringify(out));
+  return { ...out, radar: radar(out.mapCode, root) };
 }
 
 // ---------- Rejeu dans CS2 pour filmer les moments forts ----------
@@ -637,7 +727,7 @@ function forgetFile(file) {
   }
 }
 
-module.exports = { forgetFile, watchDemo, withMapImages,
+module.exports = { forgetFile, watchDemo, withMapImages, replayData,
   events, decodeShareCode, fetchNewShareCodes, syncMatches, processDemoFile, analyzeDemo,
   listMatches, recordKills, connectBot, disconnectBot, setGuardAsker, findCs2,
   startAuto, importReplays, detectSteamAccount

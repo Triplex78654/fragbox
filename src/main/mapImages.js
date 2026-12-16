@@ -22,11 +22,108 @@ function readIndex(root) {
         const name = str(); if (!name) break;
         const pre = buf.readUInt16LE(p + 4), arc = buf.readUInt16LE(p + 6), off = buf.readUInt32LE(p + 8), len = buf.readUInt32LE(p + 12);
         p += 18 + pre;
-        if (dir.startsWith('panorama/images/map_icons/screenshots/')) out.set(`${dir}/${name}.${ext}`, { arc, off, len });
+        if (dir.startsWith('panorama/images/map_icons/screenshots/') || dir === 'panorama/images/overheadmaps' || dir === 'resource/overviews') out.set(`${dir}/${name}.${ext}`, { arc, off, len });
       }
     }
   }
   return out;
+}
+
+function readEntry(root, key) {
+  if (!index) index = readIndex(root);
+  const e = index.get(key);
+  if (!e) return null;
+  const file = e.arc === 0x7fff ? path.join(root, 'game', 'csgo', 'pak01_dir.vpk') : path.join(root, 'game', 'csgo', `pak01_${String(e.arc).padStart(3, '0')}.vpk`);
+  const fd = fs.openSync(file, 'r');
+  const data = Buffer.alloc(e.len);
+  fs.readSync(fd, data, 0, e.len, e.off);
+  fs.closeSync(fd);
+  return data;
+}
+
+// Décompression LZ4 (format « block »).
+function lz4(src, size) {
+  const out = Buffer.alloc(size);
+  let i = 0, o = 0;
+  while (i < src.length && o < size) {
+    const tok = src[i++];
+    let l = tok >> 4;
+    if (l === 15) { let b; do { b = src[i++]; l += b; } while (b === 255); }
+    src.copy(out, o, i, i + l); i += l; o += l;
+    if (i >= src.length || o >= size) break;
+    const off = src[i] | (src[i + 1] << 8); i += 2;
+    let m = tok & 15;
+    if (m === 15) { let b; do { b = src[i++]; m += b; } while (b === 255); }
+    m += 4;
+    for (let k = 0; k < m; k++, o++) out[o] = out[o - off];
+  }
+  return out;
+}
+
+const crcTable = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = (b) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+function pngFromBGRA(px, w, h) {
+  const zlib = require('zlib');
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    const ro = y * (w * 4 + 1);
+    for (let x = 0; x < w; x++) {
+      const s = (y * w + x) * 4, d = ro + 1 + x * 4;
+      raw[d] = px[s + 2]; raw[d + 1] = px[s + 1]; raw[d + 2] = px[s]; raw[d + 3] = px[s + 3];
+    }
+  }
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc32(td)); return Buffer.concat([len, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 6 })), chunk('IEND', Buffer.alloc(0))]);
+}
+
+// Texture Source 2 (.vtex_c) en BGRA8888, compressée ou non → PNG.
+function vtexToPng(d) {
+  const blockOff = 8 + d.readUInt32LE(8), count = d.readUInt32LE(12);
+  let data = null;
+  for (let i = 0; i < count; i++) {
+    const p = blockOff + i * 12;
+    if (d.toString('ascii', p, p + 4) === 'DATA') data = p + 4 + d.readUInt32LE(p + 4);
+  }
+  if (data === null) return null;
+  const w = d.readUInt16LE(data + 20), h = d.readUInt16LE(data + 22), fmt = d[data + 26];
+  if (fmt !== 28) return null; // seulement BGRA8888
+  const extraOff = data + 32 + d.readUInt32LE(data + 32), extraCount = d.readUInt32LE(data + 36);
+  let compressedSize = 0;
+  for (let j = 0; j < extraCount; j++) {
+    const p = extraOff + j * 12;
+    if (d.readUInt32LE(p) === 4) { const b = p + 4 + d.readUInt32LE(p + 4); if (d.readUInt32LE(b) === 1) compressedSize = d.readUInt32LE(b + 12); }
+  }
+  const start = d.readUInt32LE(0); // les pixels suivent l'en-tête
+  const size = w * h * 4;
+  const px = compressedSize ? lz4(d.subarray(start, start + compressedSize), size) : d.subarray(start, start + size);
+  return pngFromBGRA(px, w, h);
+}
+
+// Radar vu du dessus + calage des coordonnées, pour revoir une partie en 2D.
+function radar(map, root) {
+  const dir = cacheDir();
+  for (const code of codes(map)) {
+    const img = path.join(dir, `${code}_radar.png`), meta = path.join(dir, `${code}_radar.json`);
+    if (fs.existsSync(img) && fs.existsSync(meta)) return { image: img, ...JSON.parse(fs.readFileSync(meta, 'utf8')) };
+  }
+  if (!root) return null;
+  try {
+    for (const code of codes(map)) {
+      const txt = readEntry(root, `resource/overviews/${code}.txt`);
+      const tex = readEntry(root, `panorama/images/overheadmaps/${code}_radar_psd.vtex_c`) || readEntry(root, `panorama/images/overheadmaps/${code}_radar_tga.vtex_c`);
+      if (!txt || !tex) continue;
+      const num = (k) => { const m = txt.toString('utf8').match(new RegExp(`"${k}"\\s+"(-?[\\d.]+)"`)); return m ? Number(m[1]) : null; };
+      const info = { posX: num('pos_x'), posY: num('pos_y'), scale: num('scale') };
+      const png = vtexToPng(tex);
+      if (!png || info.scale === null) continue;
+      const img = path.join(dir, `${code}_radar.png`);
+      fs.writeFileSync(img, png);
+      fs.writeFileSync(path.join(dir, `${code}_radar.json`), JSON.stringify(info));
+      return { image: img, ...info };
+    }
+  } catch { /* pas de radar */ }
+  return null;
 }
 
 const codes = (map) => {
@@ -64,4 +161,4 @@ function mapImage(map, root) {
   return null;
 }
 
-module.exports = { mapImage };
+module.exports = { mapImage, radar, vtexToPng };

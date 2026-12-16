@@ -132,7 +132,7 @@ handle('settings:set', (patch) => {
   if (patch.hotkey && patch.hotkey !== before.hotkey) registerHotkey();
   const recKeys = ['fps', 'outputHeight', 'bitrateMbps', 'encoder', 'captureMethod', 'monitorIndex', 'micDevice', 'gameAudioDevice'];
   if (recKeys.some((k) => k in patch) && recorder.proc) recorder.restart();
-  if ('recordOnlyInGame' in patch && !after.recordOnlyInGame) recorder.start();
+  if (('recordOnlyInGame' in patch || 'autoRecord' in patch) && !after.recordOnlyInGame && after.autoRecord !== false) recorder.start();
   return settings.publicView();
 });
 handle('settings:pickFolder', async (key) => {
@@ -183,6 +183,7 @@ handle('clipboard:write', (text) => clipboard.writeText(String(text)));
 
 handle('cs2:matches', () => cs2.withMapImages(cs2.listMatches()));
 handle('cs2:watch', (id) => cs2.watchDemo(id));
+handle('cs2:replay', (id) => cs2.replayData(id));
 handle('cs2:sync', () => cs2.syncMatches());
 handle('cs2:importDemo', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Démo CS2', extensions: ['dem'] }] });
@@ -261,7 +262,7 @@ app.whenReady().then(() => {
   createDesktopShortcut();
   updater.init();
   cs2.startAuto();
-  if (!settings.load().recordOnlyInGame) recorder.start();
+  if (!settings.load().recordOnlyInGame && settings.load().autoRecord !== false) recorder.start();
   app.setLoginItemSettings({ openAtLogin: false });
 });
 

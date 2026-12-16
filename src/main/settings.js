@@ -13,6 +13,7 @@ const DEFAULTS = {
   captureMethod: 'ddagrab',    // ddagrab (rapide) | gdigrab (compatible)
   monitorIndex: 0,
   recordOnlyInGame: true,
+  autoRecord: true,            // false = l'enregistrement ne démarre que sur un clic
   hotkey: 'F8',
   micDevice: '',               // nom d'un périphérique DirectShow, vide = pas de micro
   gameAudioDevice: '__loopback__', // '__loopback__' = son du PC (écouteurs), sinon un périphérique DirectShow, vide = pas de son du jeu
@@ -20,6 +21,7 @@ const DEFAULTS = {
   voiceWords: ['clip ça', 'clippe ça', 'clip'],
   clipSound: true,
   steam: {
+    pendingCodes: [],          // matchs trouvés dont la démo reste à télécharger
     apiKey: '',
     steamId64: '',
     authCode: '',

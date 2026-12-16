@@ -208,7 +208,7 @@ class Recorder extends EventEmitter {
         if (found !== this.currentGame) {
           this.currentGame = found;
           const s = settings.load();
-          if (s.recordOnlyInGame) {
+          if (s.recordOnlyInGame && s.autoRecord !== false) {
             if (found) this.start(); else this.stop();
           }
           this.emit('status', this.status());

@@ -13,6 +13,14 @@ const path = require('path');
 
 const REPO = 'Triplex78654/fragbox';
 const events = new EventEmitter();
+// Messages d'erreur lisibles au lieu du détail technique.
+function friendly(e) {
+  const msg = String(e?.message || e || '');
+  if (/latest\.yml|404/.test(msg)) return { status: 'uptodate', error: 'Une nouvelle version est en cours de publication : réessaie dans quelques minutes.' };
+  if (/ENOTFOUND|ETIMEDOUT|ECONNRESET|network|net::/i.test(msg)) return { status: 'error', error: 'Pas de connexion à GitHub pour le moment.' };
+  return { status: 'error', error: msg.split('\n')[0].slice(0, 160) };
+}
+
 let state = { status: 'idle', current: app.getVersion(), latest: null, progress: 0, error: '' };
 let updater = null;
 let setupUrl = null;
@@ -45,7 +53,7 @@ function init() {
     updater.on('update-not-available', () => set({ status: 'uptodate' }));
     updater.on('download-progress', (p) => set({ status: 'downloading', progress: p.percent / 100 }));
     updater.on('update-downloaded', () => set({ status: 'ready', progress: 1 }));
-    updater.on('error', (e) => set({ status: 'error', error: String(e.message).split('\n')[0] }));
+    updater.on('error', (e) => { set(friendly(e)); if (/latest\.yml|404/.test(String(e?.message))) setTimeout(check, 5 * 60 * 1000); });
   }
   check();
   setInterval(check, 3 * 60 * 60 * 1000);
@@ -67,7 +75,7 @@ async function check() {
       set({ status: 'uptodate' });
     }
   } catch (e) {
-    set({ status: 'error', error: e.message });
+    set(friendly(e));
   }
   return state;
 }

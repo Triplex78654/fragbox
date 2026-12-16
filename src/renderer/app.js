@@ -80,13 +80,13 @@ const tagOf = (c) => c.tag || (c.source === 'voix' ? 'Clip vocal' : c.edited ? '
 
 function go(view, extra = {}) {
   Object.assign(state, { view }, extra);
-  $$('.nav-item').forEach((b) => b.setAttribute('aria-current', b.dataset.view === view || (view === 'clip' && b.dataset.view === 'library') ? 'page' : 'false'));
+  $$('.nav-item').forEach((b) => b.setAttribute('aria-current', b.dataset.view === view || (view === 'clip' && b.dataset.view === 'library') || (view === 'replay' && b.dataset.view === 'matches') ? 'page' : 'false'));
   render();
   main.scrollTop = 0;
 }
 
 function render() {
-  const views = { library: viewLibrary, clip: viewClip, matches: viewMatches, movies: viewMovies, settings: viewSettings };
+  const views = { library: viewLibrary, clip: viewClip, matches: viewMatches, movies: viewMovies, settings: viewSettings, replay: viewReplay };
   (views[state.view] || viewLibrary)();
   renderGames();
 }
@@ -451,10 +451,10 @@ function matchRow(m) {
   const cl = c0 && state.clips.find((c) => c.file === c0.file);
   const img = cl?.thumb || m.mapImage;
   const canWatch = !!(m.movie || m.demoPath);
-  const watchLabel = m.movie ? `Regarder la vidéo du match sur ${m.map}` : `Regarder le match sur ${m.map} dans CS2`;
+  const watchLabel = m.demoPath ? `Revoir le match sur ${m.map}` : `Regarder la vidéo du match sur ${m.map}`;
   return `<article class="mrow${open ? ' open' : ''}" aria-labelledby="m-${esc(m.id)}">
     <div class="mrow-top">
-    <button class="map-tile${img ? ' has-img' : ''} ${esc(m.result || '')}" data-watch="${esc(m.id)}" ${canWatch ? '' : 'disabled'} aria-label="${esc(watchLabel)}" title="${canWatch ? esc(m.movie ? 'Regarder la vidéo du match' : 'Regarder le match dans CS2') : 'Démo supprimée'}">
+    <button class="map-tile${img ? ' has-img' : ''} ${esc(m.result || '')}" data-watch="${esc(m.id)}" ${canWatch ? '' : 'disabled'} aria-label="${esc(watchLabel)}" title="${canWatch ? esc(m.demoPath ? 'Revoir le match' : 'Regarder la vidéo du match') : 'Démo supprimée'}">
       ${img ? `<img src="${fileUrl(img)}" alt="">` : `<span aria-hidden="true">${esc(m.map)}</span>`}
       ${canWatch ? '<i class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></i>' : ''}
     </button>
@@ -492,7 +492,7 @@ function matchDetail(m) {
           <span class="sub">Clip ${cur + 1} sur ${clips.length}, enchaînés automatiquement</span>
           <span class="spacer"></span>
           ${m.movie ? `<button class="btn small" data-playfile="${esc(m.movie)}">Vidéo complète du match</button>` : ''}
-          ${m.demoPath ? `<button class="btn small" data-watch="${esc(m.id)}" data-cs2="1">Revoir dans CS2</button>` : ''}
+          ${m.demoPath ? `<button class="btn small" data-watch="${esc(m.id)}">Revoir en 2D</button><button class="btn small" data-watch="${esc(m.id)}" data-cs2="1">Revoir dans CS2</button>` : ''}
         </div>
       </div>`
     : `<div class="mplayer empty-player">
@@ -501,7 +501,7 @@ function matchDetail(m) {
         <div class="actions">
           <button class="btn primary" data-record="${esc(m.id)}" ${m.demoPath ? '' : 'disabled'}>Créer la vidéo de mes kills</button>
           <button class="btn" data-choose="${esc(m.id)}">${choosing ? 'Prendre tous mes kills' : 'Choisir les kills'}</button>
-          ${m.demoPath ? `<button class="btn" data-watch="${esc(m.id)}" data-cs2="1">Regarder le match dans CS2</button>` : ''}
+          ${m.demoPath ? `<button class="btn" data-watch="${esc(m.id)}">Revoir le match en 2D</button><button class="btn" data-watch="${esc(m.id)}" data-cs2="1">Regarder dans CS2</button>` : ''}
         </div>
         ${m.demoPath ? '' : '<p class="sub">La démo de ce match a été supprimée.</p>'}
       </div>`;
@@ -581,8 +581,9 @@ async function viewMatches() {
   main.innerHTML = `<div class="page">
     <div class="page-head"><h1>Matchs CS2</h1>
       <button class="btn" id="importDemo">Importer une démo</button>
-      ${ready && botOk ? '<button class="btn primary" id="sync">Chercher mes nouveaux matchs</button>' : '<button class="btn" id="goSetup">Relier mon compte Steam</button>'}
+      ${ready ? '<button class="btn primary" id="sync">Chercher mes nouveaux matchs</button>' : '<button class="btn" id="goSetup">Relier mon compte Steam</button>'}
     </div>
+    ${(st.pendingCodes || []).length && !botOk ? `<div class="notice"><b>${st.pendingCodes.length} match${st.pendingCodes.length > 1 ? 's' : ''} en attente.</b> Steam les a trouvés, mais pour télécharger leurs démos Fragbox doit être connecté à un compte Steam (ton compte ou un compte secondaire), dans « Récupération des matchs » en bas de la page. <button class="btn small" id="goSetup2">Connecter un compte</button></div>` : ''}
     <div class="log" id="log">${state.log.slice(-8).map((l) => `<div>${esc(l)}</div>`).join('')}</div>
     ${list ? `<div class="mlist">${list}</div>` : '<div class="empty"><h2>Aucun match pour l\'instant</h2><p>Télécharge un match dans CS2 (onglet Regarder, puis Tes matchs) : il apparaîtra ici tout seul.</p></div>'}
     ${list ? `<details class="setup" id="setupBox"${ready && botOk ? '' : ''}><summary>Récupération des matchs</summary><div class="form">${setup}</div></details>` : `<div class="form" id="setupBox">${setup}</div>`}
@@ -591,8 +592,8 @@ async function viewMatches() {
   bindCommon();
   $$('[data-ext]').forEach((x) => x.onclick = (ev) => { ev.preventDefault(); api.call('app:openExternal', x.dataset.ext); });
   $('#importDemo').onclick = importDemo;
-  const goSetup = $('#goSetup');
-  if (goSetup) goSetup.onclick = () => { const b = $('#setupBox'); if (b.tagName === 'DETAILS') b.open = true; b.scrollIntoView({ behavior: 'smooth' }); };
+  const openSetup = () => { const b = $('#setupBox'); if (b.tagName === 'DETAILS') b.open = true; b.scrollIntoView({ behavior: 'smooth' }); };
+  ['#goSetup', '#goSetup2'].forEach((sel) => { const x = $(sel); if (x) x.onclick = openSetup; });
   $$('[data-open-match]').forEach((b) => b.onclick = () => { const id = b.dataset.openMatch; state.openMatch = state.openMatch === id ? null : id; viewMatches(); });
   $$('[data-kill]').forEach((c) => c.onchange = () => {
     const [id, tick] = c.dataset.kill.split('|');
@@ -611,7 +612,7 @@ async function viewMatches() {
   $$('[data-watch]').forEach((b) => b.onclick = async () => {
     const m = state.matches.find((x) => x.id === b.dataset.watch);
     if (!m) return;
-    if (m.movie && !b.dataset.cs2) return api.call('lib:play', m.movie);
+    if (!b.dataset.cs2) return m.demoPath ? openReplay(m.id) : api.call('lib:play', m.movie);
     toast('Ouverture de CS2 via Steam : le match démarre dans une minute environ.', 'ok');
     b.disabled = true;
     await act(() => api.call('cs2:watch', m.id));
@@ -675,6 +676,186 @@ async function viewMatches() {
     if (r && r.movie) { state.movies = await api.call('movie:list'); api.call('lib:reveal', r.movie); }
     viewMatches();
   });
+}
+
+// ---------- Replay 2D d'un match (sans lancer le jeu) ----------
+
+const TEAM_COLOR = { 3: '#5FA8E8', 2: '#EDB34A' };
+let rp = null; // état du lecteur
+
+async function openReplay(id) {
+  const m = state.matches.find((x) => x.id === id);
+  rp = null;
+  go('replay', { replayId: id });
+  main.innerHTML = `<div class="page"><div class="page-head"><button class="btn small" data-go="matches">Retour aux matchs</button></div>
+    <div class="empty"><h2>Préparation du replay de ${esc(m?.map || 'ce match')}…</h2><p>Fragbox lit la démo une seule fois, quelques secondes. Les fois suivantes, le replay s'ouvre tout de suite.</p></div></div>`;
+  bindCommon();
+  const data = await act(() => api.call('cs2:replay', id));
+  if (!data || state.view !== 'replay' || state.replayId !== id) return;
+  rp = { data, round: 0, tick: data.rounds[0].live - 64 * 2, playing: true, speed: 2, last: 0, img: null, raf: 0 };
+  if (data.radar) { rp.img = new Image(); rp.img.src = fileUrl(data.radar.image); rp.img.onload = () => drawReplay(); }
+  else rp.bounds = replayBounds(data);
+  viewReplay();
+}
+
+function replayBounds(d) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let k = 0; k < d.frames.length; k += 8) for (const p of d.frames[k]) if (p) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+  const size = Math.max(x1 - x0, y1 - y0) * 1.1 || 1000;
+  return { posX: (x0 + x1) / 2 - size / 2, posY: (y0 + y1) / 2 + size / 2, scale: size / 1024 };
+}
+
+function viewReplay() {
+  if (!rp || rp.data.matchId !== state.replayId) return;
+  const d = rp.data;
+  const m = state.matches.find((x) => x.id === d.matchId) || {};
+  main.innerHTML = `<div class="page replay-page">
+    <div class="toolbar"><button class="btn small" data-go="matches">Retour aux matchs</button>
+      <h1 class="replay-title">${esc(d.map)}<span class="sub">${esc(fmtWhen(m.playedAt))}${m.roundsWon !== undefined ? `, ${m.roundsWon} – ${m.roundsLost}` : ''}</span></h1>
+      ${m.demoPath ? `<button class="btn small spacer" data-watch="${esc(d.matchId)}" data-cs2="1">Regarder dans CS2</button>` : ''}</div>
+    <div class="rounds" role="tablist" aria-label="Manches">${d.rounds.map((r, i) => `<button role="tab" class="rchip w${r.winner}" data-round="${i}" aria-selected="${i === rp.round}">${r.n}</button>`).join('')}</div>
+    <div class="replay">
+      <div class="radar-box"><canvas id="radar" width="1024" height="1024" aria-label="Vue du dessus de la manche"></canvas><div class="feed-overlay" id="rFeed"></div></div>
+      <aside class="replay-side"><div id="rTeams"></div></aside>
+    </div>
+    <div class="rcontrols">
+      <button class="icon-btn" id="rPlay" aria-label="Lecture ou pause"></button>
+      <input type="range" id="rSeek" min="0" max="1000" value="0" aria-label="Position dans la manche">
+      <span id="rTime" class="sub">0:00</span>
+      <select id="rSpeed" aria-label="Vitesse">${[1, 2, 4, 8].map((s) => `<option value="${s}" ${s === rp.speed ? 'selected' : ''}>x${s}</option>`).join('')}</select>
+    </div>
+  </div>`;
+  bindCommon();
+  $$('[data-watch]').forEach((b) => b.onclick = async () => { toast('Ouverture de CS2 via Steam : le match démarre dans une minute environ.', 'ok'); await act(() => api.call('cs2:watch', b.dataset.watch)); });
+  $$('[data-round]').forEach((b) => b.onclick = () => setRound(+b.dataset.round));
+  $('#rPlay').onclick = () => { rp.playing = !rp.playing; syncPlay(); };
+  $('#rSpeed').onchange = (e) => { rp.speed = +e.target.value; };
+  $('#rSeek').oninput = (e) => { const r = d.rounds[rp.round]; rp.tick = r.start + (r.end - r.start) * (e.target.value / 1000); drawReplay(); };
+  syncPlay();
+  cancelAnimationFrame(rp.raf);
+  const loop = (now) => {
+    if (state.view !== 'replay' || !document.getElementById('radar')) return;
+    const dt = rp.last ? Math.min(0.1, (now - rp.last) / 1000) : 0;
+    rp.last = now;
+    if (rp.playing) {
+      rp.tick += dt * d.tickrate * rp.speed;
+      const r = d.rounds[rp.round];
+      if (rp.tick >= r.end) { if (rp.round < d.rounds.length - 1) setRound(rp.round + 1, true); else { rp.tick = r.end; rp.playing = false; syncPlay(); } }
+    }
+    drawReplay();
+    rp.raf = requestAnimationFrame(loop);
+  };
+  rp.last = 0;
+  rp.raf = requestAnimationFrame(loop);
+}
+
+function syncPlay() {
+  const b = $('#rPlay'); if (!b) return;
+  b.innerHTML = rp.playing ? '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>' : '<svg viewBox="0 0 24 24" class="fill"><path d="M8 5v14l11-7z"/></svg>';
+}
+
+function setRound(i, keepPlaying) {
+  rp.round = i;
+  rp.tick = rp.data.rounds[i].live - 64 * 2;
+  if (!keepPlaying) rp.playing = true;
+  $$('[data-round]').forEach((b) => b.setAttribute('aria-selected', String(+b.dataset.round === i)));
+  $(`[data-round="${i}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  syncPlay();
+}
+
+function sampleAt(d, tick) {
+  const s = Math.max(0, Math.min(d.frames.length - 1, (tick - d.first) / d.step));
+  const a = Math.floor(s), b = Math.min(d.frames.length - 1, a + 1), f = s - a;
+  const A = d.frames[a], B = d.frames[b];
+  return d.players.map((_, i) => {
+    const p = A[i], q = B[i] || p;
+    if (!p) return null;
+    let dy = q[2] - p[2]; if (dy > 180) dy -= 360; if (dy < -180) dy += 360;
+    return { x: p[0] + (q[0] - p[0]) * f, y: p[1] + (q[1] - p[1]) * f, yaw: p[2] + dy * f, hp: p[3], team: p[4] };
+  });
+}
+
+function drawReplay() {
+  const c = document.getElementById('radar'); if (!c || !rp) return;
+  const d = rp.data, g = c.getContext('2d');
+  const cal = d.radar || rp.bounds;
+  const px = (x) => (x - cal.posX) / cal.scale, py = (y) => (cal.posY - y) / cal.scale;
+  const units = (u) => u / cal.scale;
+  g.clearRect(0, 0, 1024, 1024);
+  if (rp.img?.complete && rp.img.naturalWidth) g.drawImage(rp.img, 0, 0, 1024, 1024);
+  const r = d.rounds[rp.round];
+  const t = rp.tick;
+  // Grenades
+  for (const n of d.nades) {
+    if (n.t < r.start || n.t > t) continue;
+    const age = (t - n.t) / d.tickrate;
+    const life = { smoke: 18, fire: 7, flash: 0.6, he: 0.6 }[n.type];
+    if (age > life) continue;
+    const fade = Math.min(1, (life - age) / 1.2);
+    g.beginPath();
+    if (n.type === 'smoke') { g.fillStyle = `rgba(200,205,215,${0.55 * fade})`; g.arc(px(n.x), py(n.y), units(144), 0, 7); }
+    else if (n.type === 'fire') { g.fillStyle = `rgba(240,110,40,${0.45 * fade})`; g.arc(px(n.x), py(n.y), units(120), 0, 7); }
+    else if (n.type === 'flash') { g.fillStyle = `rgba(255,255,255,${0.8 * fade})`; g.arc(px(n.x), py(n.y), units(90), 0, 7); }
+    else { g.fillStyle = `rgba(229,72,77,${0.5 * fade})`; g.arc(px(n.x), py(n.y), units(110), 0, 7); }
+    g.fill();
+  }
+  // Bombe posée
+  const plant = d.bomb.find((b) => b.type === 'planted' && b.t >= r.start && b.t <= Math.min(t, r.end));
+  if (plant) {
+    const done = d.bomb.find((b) => b.type !== 'planted' && b.t >= plant.t && b.t <= t);
+    g.fillStyle = done?.type === 'defused' ? '#5FA8E8' : '#E5484D';
+    g.fillRect(px(plant.x) - 9, py(plant.y) - 9, 18, 18);
+    g.fillStyle = '#fff'; g.font = '700 14px Manrope, sans-serif'; g.textAlign = 'center'; g.fillText('C4', px(plant.x), py(plant.y) + 5);
+  }
+  // Morts de la manche
+  const deaths = d.kills.filter((k) => k.t >= r.start && k.t <= t);
+  const now = sampleAt(d, t);
+  const deadPos = new Map();
+  for (const k of deaths) { const s = sampleAt(d, k.t - 2)[k.v]; if (s) deadPos.set(k.v, s); }
+  for (const [i, s] of deadPos) {
+    g.strokeStyle = TEAM_COLOR[s.team] || '#999'; g.globalAlpha = 0.7; g.lineWidth = 4;
+    const x = px(s.x), y = py(s.y);
+    g.beginPath(); g.moveTo(x - 9, y - 9); g.lineTo(x + 9, y + 9); g.moveTo(x + 9, y - 9); g.lineTo(x - 9, y + 9); g.stroke();
+    g.globalAlpha = 1;
+  }
+  // Joueurs vivants
+  g.textAlign = 'center';
+  now.forEach((s, i) => {
+    if (!s || s.hp <= 0 || deadPos.has(i)) return;
+    const x = px(s.x), y = py(s.y), col = TEAM_COLOR[s.team] || '#bbb';
+    const a = -s.yaw * Math.PI / 180;
+    g.strokeStyle = col; g.lineWidth = 4;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * 30, y + Math.sin(a) * 30); g.stroke();
+    g.beginPath(); g.fillStyle = col; g.arc(x, y, 13, 0, 7); g.fill();
+    if (i === d.me) { g.strokeStyle = '#fff'; g.lineWidth = 4; g.beginPath(); g.arc(x, y, 18, 0, 7); g.stroke(); }
+    g.font = '600 17px Manrope, sans-serif'; g.lineWidth = 4; g.strokeStyle = 'rgba(10,11,14,.85)';
+    const name = d.players[i].name.slice(0, 14);
+    g.strokeText(name, x, y - 22); g.fillStyle = '#fff'; g.fillText(name, x, y - 22);
+  });
+  // Barre de temps, kill feed et équipes
+  const seek = $('#rSeek'); if (seek && document.activeElement !== seek) seek.value = Math.round(((t - r.start) / (r.end - r.start)) * 1000);
+  const secs = Math.max(0, (t - r.live) / d.tickrate);
+  const time = $('#rTime'); if (time) time.textContent = `Manche ${r.n}, ${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}`;
+  const feed = $('#rFeed');
+  if (feed) {
+    const recent = deaths.filter((k) => t - k.t < d.tickrate * 6).slice(-5);
+    const key = recent.map((k) => k.t).join();
+    if (feed.dataset.key !== key) {
+      feed.dataset.key = key;
+      const nm = (i) => (i >= 0 ? d.players[i].name : 'Monde');
+      feed.innerHTML = recent.map((k) => `<div class="feed-row${k.a === d.me && d.me >= 0 ? ' mine' : ''}"><span style="color:${TEAM_COLOR[now[k.a]?.team] || '#ddd'}">${esc(nm(k.a))}</span><span class="w">${esc(k.w)}${k.hs ? ' <b>HS</b>' : ''}</span><span style="color:${TEAM_COLOR[now[k.v]?.team] || '#ddd'}">${esc(nm(k.v))}</span></div>`).join('');
+    }
+  }
+  const teams = $('#rTeams');
+  if (teams) {
+    const html = [3, 2].map((tn) => {
+      const list = now.map((s, i) => ({ s, i })).filter((o) => o.s && o.s.team === tn);
+      const alive = list.filter((o) => o.s.hp > 0 && !deadPos.has(o.i)).length;
+      return `<div class="rteam"><h3 style="color:${TEAM_COLOR[tn]}">${tn === 3 ? 'Anti-terroristes' : 'Terroristes'}<span>${alive} en vie</span></h3>
+        ${list.map(({ s, i }) => { const hp = deadPos.has(i) ? 0 : s.hp; return `<div class="rplayer${hp ? '' : ' dead'}${i === d.me ? ' me' : ''}"><span class="nm">${esc(d.players[i].name)}</span><span class="hp"><i style="width:${hp}%;background:${TEAM_COLOR[tn]}"></i></span><b>${hp}</b></div>`; }).join('')}</div>`;
+    }).join('');
+    if (teams.dataset.html !== html) { teams.dataset.html = html; teams.innerHTML = html; }
+  }
 }
 
 // ---------- Frag movies ----------
@@ -770,7 +951,11 @@ async function viewSettings() {
         <label class="field">Son du jeu<select id="gameAudioDevice">${opt('__loopback__', 'Son du PC (écouteurs, haut-parleurs)', s.gameAudioDevice)}${opt('', 'Aucun', s.gameAudioDevice)}${devices.map((d) => opt(d, d, s.gameAudioDevice)).join('')}</select><small>« Son du PC » enregistre ce que tu entends dans tes écouteurs, sans rien régler dans Windows.</small></label>
         <label class="field">Ton micro<select id="micDevice">${opt('', 'Aucun', s.micDevice)}${devices.map((d) => opt(d, d, s.micDevice)).join('')}</select><small>Enregistré sur une piste à part, réglable au montage.</small></label>
       </div>
-      <label class="check"><input type="checkbox" id="recordOnlyInGame" ${s.recordOnlyInGame ? 'checked' : ''}> Enregistrer seulement quand un jeu est lancé</label>
+      <label class="field">Démarrage de l'enregistrement<select id="recMode">
+        ${opt('game', 'Tout seul quand un jeu se lance', s.autoRecord === false ? 'manual' : s.recordOnlyInGame ? 'game' : 'always')}
+        ${opt('manual', 'Seulement quand je clique sur Démarrer', s.autoRecord === false ? 'manual' : s.recordOnlyInGame ? 'game' : 'always')}
+        ${opt('always', 'Tout le temps, dès que Fragbox est ouvert', s.autoRecord === false ? 'manual' : s.recordOnlyInGame ? 'game' : 'always')}
+      </select><small>Jeux reconnus : ${esc(['Counter-Strike 2', 'Apex', 'Fortnite', 'Hunt', 'Valorant', 'LoL', 'World of Warcraft', 'Roblox', "Garry's Mod", 'Rocket League', 'Overwatch 2'].join(', '))}.</small></label>
       <label class="check"><input type="checkbox" id="clipSound" ${s.clipSound ? 'checked' : ''}> Jouer un son quand un clip est enregistré</label>
       <span class="sub">Encodeur utilisé : ${esc(encName[state.rec.encoder] || state.rec.encoder || 'pas encore choisi')}</span>
     </section>
@@ -836,7 +1021,7 @@ async function viewSettings() {
       hotkey: hk.value, bufferSeconds: num('bufferSeconds'), fps: num('fps'), outputHeight: num('outputHeight'), bitrateMbps: num('bitrateMbps'),
       encoder: $('#encoder').value, captureMethod: $('#captureMethod').value, monitorIndex: num('monitorIndex'),
       gameAudioDevice: $('#gameAudioDevice').value, micDevice: $('#micDevice').value,
-      recordOnlyInGame: $('#recordOnlyInGame').checked, clipSound: $('#clipSound').checked, keepDemos: $('#keepDemos').checked,
+      recordOnlyInGame: $('#recMode').value !== 'always', autoRecord: $('#recMode').value !== 'manual', clipSound: $('#clipSound').checked, keepDemos: $('#keepDemos').checked,
       discordWebhook: $('#discordWebhook').value.trim(),
       r2: { accountId: $('#r2accountId').value.trim(), bucket: $('#r2bucket').value.trim(), accessKeyId: $('#r2accessKeyId').value.trim(), secretAccessKey: $('#r2secretAccessKey').value, publicBaseUrl: $('#r2publicBaseUrl').value.trim() }
     }, 'Réglages enregistrés.');
@@ -882,8 +1067,8 @@ function setRecUi(s) {
   $('#recDot').classList.toggle('on', !!s.recording);
   $('#recTitle').textContent = s.recording ? 'Enregistrement en cours' : s.wanted ? 'Démarrage…' : 'Enregistrement arrêté';
   $('#recSub').textContent = s.recording
-    ? `${s.game ? `${s.game}. ` : ''}Les ${state.settings?.bufferSeconds || 30} dernières secondes sont gardées. Appuie sur ${hotkey} ou dis « clip ça ».`
-    : s.error ? s.error.slice(0, 140) : state.settings?.recordOnlyInGame ? 'Démarre tout seul quand tu lances un jeu.' : 'Arrêté.';
+    ? `${s.game && state.settings?.recordOnlyInGame && state.settings?.autoRecord !== false ? `Lancé tout seul : ${s.game} est ouvert. ` : s.game ? `${s.game}. ` : ''}Les ${state.settings?.bufferSeconds || 30} dernières secondes sont gardées. Appuie sur ${hotkey} ou dis « clip ça ».`
+    : s.error ? s.error.slice(0, 140) : state.settings?.autoRecord === false ? 'Démarre seulement quand tu cliques.' : state.settings?.recordOnlyInGame ? 'Démarre tout seul quand tu lances un jeu.' : 'Arrêté.';
   $('#recToggle').textContent = s.recording || s.wanted ? 'Arrêter' : 'Démarrer';
   $('#clipBtn').disabled = !s.recording;
 }
@@ -957,7 +1142,7 @@ function setUpdateUi(u) {
 function updateText(u) {
   if (!u) return '';
   return {
-    idle: '', checking: 'Recherche d\'une mise à jour…', uptodate: 'Tu as la dernière version.',
+    idle: '', checking: 'Recherche d\'une mise à jour…', uptodate: u.error || 'Tu as la dernière version.',
     available: `La version ${u.latest} est disponible.`, downloading: 'Téléchargement en cours…',
     ready: 'Mise à jour prête à installer.', error: `Impossible de vérifier : ${u.error}`
   }[u.status] || '';
