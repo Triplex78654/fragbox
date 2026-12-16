@@ -7,6 +7,7 @@ const os = require('os');
 const { EventEmitter } = require('events');
 const ff = require('./ffmpeg');
 const settings = require('./settings');
+const loopback = require('./loopback');
 
 const SEGMENT = 2; // secondes par morceau
 
@@ -56,7 +57,7 @@ class Recorder extends EventEmitter {
     this.encoder = 'libx264';
   }
 
-  buildArgs() {
+  buildArgs(gamePipe) {
     const s = settings.load();
     const fps = s.fps;
     const kbps = Math.round(s.bitrateMbps * 1000);
@@ -71,10 +72,12 @@ class Recorder extends EventEmitter {
     }
 
     const audio = [];
-    if (s.gameAudioDevice) audio.push(s.gameAudioDevice);
+    if (gamePipe) audio.push({ pipe: gamePipe });
+    else if (s.gameAudioDevice && s.gameAudioDevice !== loopback.LOOPBACK) audio.push(s.gameAudioDevice);
     if (s.micDevice) audio.push(s.micDevice);
     for (const dev of audio) {
-      args.push('-f', 'dshow', '-audio_buffer_size', '50', '-thread_queue_size', '1024', '-i', `audio=${dev}`);
+      if (dev.pipe) args.push('-f', 'f32le', '-ar', '48000', '-ac', '2', '-thread_queue_size', '1024', '-i', dev.pipe);
+      else args.push('-f', 'dshow', '-audio_buffer_size', '50', '-thread_queue_size', '1024', '-i', `audio=${dev}`);
     }
 
     if (s.outputHeight) videoFilter.push(`scale=-2:${s.outputHeight}`);
@@ -101,7 +104,12 @@ class Recorder extends EventEmitter {
     if (!this.encoder) await this.pickEncoder();
     fs.rmSync(this.dir, { recursive: true, force: true });
     fs.mkdirSync(this.dir, { recursive: true });
-    const args = this.buildArgs();
+    let gamePipe = null;
+    if (settings.load().gameAudioDevice === loopback.LOOPBACK) {
+      try { gamePipe = await loopback.openPipe(); } catch (e) { this.emit('error', `${e.message} Le clip sera enregistré sans le son du PC.`); }
+    }
+    if (!this.wanted || this.proc) return;
+    const args = this.buildArgs(gamePipe);
     const started = Date.now();
     let log = '';
     this.proc = spawn(ff.ffmpegPath(), args, { windowsHide: true });

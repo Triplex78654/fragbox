@@ -15,7 +15,7 @@ const DEFAULTS = {
   recordOnlyInGame: true,
   hotkey: 'F8',
   micDevice: '',               // nom d'un périphérique DirectShow, vide = pas de micro
-  gameAudioDevice: '',         // ex. « Mixage stéréo » ou « CABLE Output », vide = pas de son du jeu
+  gameAudioDevice: '__loopback__', // '__loopback__' = son du PC (écouteurs), sinon un périphérique DirectShow, vide = pas de son du jeu
   voiceEnabled: true,
   voiceWords: ['clip ça', 'clippe ça', 'clip'],
   clipSound: true,

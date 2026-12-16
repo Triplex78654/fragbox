@@ -767,7 +767,7 @@ async function viewSettings() {
         <label class="field">Encodeur<select id="encoder">${opt('auto', encName.auto, s.encoder)}${encoders.filter((e) => e !== 'auto').map((e) => opt(e, encName[e] || e, s.encoder)).join('')}</select><small>Ta carte graphique encode la vidéo sans ralentir ton jeu.</small></label>
         <label class="field">Capture<select id="captureMethod">${opt('ddagrab', 'Rapide (Windows 10 et 11)', s.captureMethod)}${opt('gdigrab', 'Compatible', s.captureMethod)}</select></label>
         <label class="field">Écran<select id="monitorIndex">${[0, 1, 2].map((n) => opt(n, n === 0 ? 'Écran principal' : `Écran ${n + 1}`, s.monitorIndex)).join('')}</select></label>
-        <label class="field">Son du jeu<select id="gameAudioDevice">${opt('', 'Aucun', s.gameAudioDevice)}${devices.map((d) => opt(d, d, s.gameAudioDevice)).join('')}</select><small>Choisis « Mixage stéréo » (à activer dans le son de Windows) ou un câble audio virtuel.</small></label>
+        <label class="field">Son du jeu<select id="gameAudioDevice">${opt('__loopback__', 'Son du PC (écouteurs, haut-parleurs)', s.gameAudioDevice)}${opt('', 'Aucun', s.gameAudioDevice)}${devices.map((d) => opt(d, d, s.gameAudioDevice)).join('')}</select><small>« Son du PC » enregistre ce que tu entends dans tes écouteurs, sans rien régler dans Windows.</small></label>
         <label class="field">Ton micro<select id="micDevice">${opt('', 'Aucun', s.micDevice)}${devices.map((d) => opt(d, d, s.micDevice)).join('')}</select><small>Enregistré sur une piste à part, réglable au montage.</small></label>
       </div>
       <label class="check"><input type="checkbox" id="recordOnlyInGame" ${s.recordOnlyInGame ? 'checked' : ''}> Enregistrer seulement quand un jeu est lancé</label>
