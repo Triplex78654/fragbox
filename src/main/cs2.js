@@ -132,95 +132,162 @@ async function downloadDemo(url, out) {
 
 // ---------- Analyse de la démo ----------
 
+const ANALYSIS_VERSION = 2;
+
+const WEAPONS = {
+  ak47: 'AK-47', m4a1: 'M4A4', m4a1_silencer: 'M4A1-S', m4a1_silencer_off: 'M4A1-S', awp: 'AWP', deagle: 'Desert Eagle',
+  usp_silencer: 'USP-S', usp_silencer_off: 'USP-S', hkp2000: 'P2000', glock: 'Glock-18', p250: 'P250', tec9: 'Tec-9',
+  fiveseven: 'Five-SeveN', cz75a: 'CZ75-Auto', elite: 'Dual Berettas', revolver: 'R8', ssg08: 'SSG 08', galilar: 'Galil AR',
+  famas: 'FAMAS', sg556: 'SG 553', aug: 'AUG', scar20: 'SCAR-20', g3sg1: 'G3SG1', mac10: 'MAC-10', mp9: 'MP9', mp7: 'MP7',
+  mp5sd: 'MP5-SD', ump45: 'UMP-45', p90: 'P90', bizon: 'PP-Bizon', nova: 'Nova', xm1014: 'XM1014', mag7: 'MAG-7',
+  sawedoff: 'Sawed-Off', m249: 'M249', negev: 'Negev', hegrenade: 'Grenade', inferno: 'Molotov', molotov: 'Molotov',
+  incgrenade: 'Incendiaire', taser: 'Zeus', knife: 'Couteau', bayonet: 'Couteau', world: 'Chute'
+};
+const weaponName = (w) => {
+  const k = String(w || '').replace(/^weapon_/, '').toLowerCase();
+  if (WEAPONS[k]) return WEAPONS[k];
+  if (k.startsWith('knife')) return 'Couteau';
+  return k ? k.toUpperCase() : '?';
+};
+const mapName = (m) => {
+  const k = String(m || '').replace(/^(de|cs|ar)_/, '');
+  const special = { dust2: 'Dust II', overpass: 'Overpass', vertigo: 'Vertigo', ancient: 'Ancient', anubis: 'Anubis' };
+  return special[k] || (k ? k.charAt(0).toUpperCase() + k.slice(1) : 'Inconnue');
+};
+const teamNum = (w) => {
+  const s = String(w ?? '').toUpperCase();
+  if (s === 'CT' || s === '3') return 3;
+  if (s === 'T' || s === 'TERRORIST' || s === '2') return 2;
+  return Number(w) || null;
+};
+
 function analyzeDemo(demoPath, steamId64) {
   const parser = require('@laihoe/demoparser2');
+  const me = String(steamId64);
   const header = parser.parseHeader(demoPath) || {};
-  const deaths = parser.parseEvent(demoPath, 'player_death', ['team_num'], ['total_rounds_played']) || [];
-  const roundEnds = parser.parseEvent(demoPath, 'round_end', [], ['total_rounds_played']) || [];
+  const deaths = (parser.parseEvent(demoPath, 'player_death', ['team_num'], ['total_rounds_played']) || []).sort((x, y) => x.tick - y.tick);
+  const roundEnds = (parser.parseEvent(demoPath, 'round_end', [], ['total_rounds_played']) || []).sort((x, y) => x.tick - y.tick);
   let roster = [];
   try { roster = parser.parsePlayerInfo(demoPath) || []; } catch { /* vieux format */ }
 
-  const me = String(steamId64);
+  // Ton équipe à chaque fin de manche (elle change à la mi-temps).
+  const myTeamAt = new Map();
+  try {
+    const rows = parser.parseTicks(demoPath, ['team_num'], roundEnds.map((r) => r.tick), [me]) || [];
+    for (const r of rows) myTeamAt.set(r.tick, Number(r.team_num));
+  } catch { /* on se rabat sur les kills */ }
+
   const myName = (roster.find((p) => String(p.steamid) === me) || {}).name
     || (deaths.find((d) => String(d.attacker_steamid) === me) || {}).attacker_name || '';
-  const myTeamOf = (round) => {
-    const d = deaths.find((x) => x.total_rounds_played === round && (String(x.attacker_steamid) === me || String(x.user_steamid) === me));
-    if (!d) return null;
-    return String(d.attacker_steamid) === me ? d.attacker_team_num : d.user_team_num;
-  };
 
-  const byRound = new Map();
+  const rounds = new Map(); // numéro de manche (1, 2…) → infos
+  const roundOf = (d) => d.total_rounds_played + 1;
   for (const d of deaths) {
-    if (!byRound.has(d.total_rounds_played)) byRound.set(d.total_rounds_played, []);
-    byRound.get(d.total_rounds_played).push(d);
+    const r = roundOf(d);
+    if (!rounds.has(r)) rounds.set(r, { round: r, deaths: [] });
+    rounds.get(r).deaths.push(d);
   }
+  // Associe chaque fin de manche à la manche dont les morts la précèdent.
+  roundEnds.forEach((end, i) => {
+    const r = i + 1;
+    if (!rounds.has(r)) rounds.set(r, { round: r, deaths: [] });
+    rounds.get(r).end = end;
+  });
 
   const kills = deaths.filter((d) => String(d.attacker_steamid) === me && String(d.user_steamid) !== me)
-    .map((d) => ({ tick: d.tick, round: d.total_rounds_played + 1, victim: d.user_name, weapon: d.weapon, headshot: !!d.headshot }));
+    .map((d) => ({
+      tick: d.tick, round: roundOf(d), victim: d.user_name || '?', weapon: weaponName(d.weapon),
+      headshot: !!d.headshot, wallbang: Number(d.penetrated) > 0, noscope: !!d.noscope, smoke: !!d.thrusmoke
+    }));
+  const myDeaths = deaths.filter((d) => String(d.user_steamid) === me).length;
+  const assists = deaths.filter((d) => String(d.assister_steamid) === me).length;
 
-  const highlights = [];
   let roundsWon = 0; let roundsLost = 0;
-  for (const [round, list] of byRound) {
-    const team = myTeamOf(round);
-    const end = roundEnds.find((r) => r.total_rounds_played === round + 1 || r.total_rounds_played === round);
-    const won = end && team != null ? Number(end.winner) === Number(team) : null;
+  const highlights = [];
+  const roundList = [];
+  for (const info of [...rounds.values()].sort((x, y) => x.round - y.round)) {
+    const mineDeath = info.deaths.find((x) => String(x.attacker_steamid) === me || String(x.user_steamid) === me);
+    let team = info.end ? myTeamAt.get(info.end.tick) : null;
+    if (!team && mineDeath) team = String(mineDeath.attacker_steamid) === me ? mineDeath.attacker_team_num : mineDeath.user_team_num;
+    const won = info.end && team ? teamNum(info.end.winner) === Number(team) : null;
     if (won === true) roundsWon++; else if (won === false) roundsLost++;
 
-    const mine = list.filter((d) => String(d.attacker_steamid) === me && String(d.user_steamid) !== me);
+    const mine = info.deaths.filter((d) => String(d.attacker_steamid) === me && String(d.user_steamid) !== me);
+    roundList.push({ round: info.round, won, kills: mine.length });
     if (!mine.length) continue;
 
-    // Clutch : tu es le dernier en vie de ton équipe face à 2 adversaires ou plus, et la manche est gagnée.
+    // Clutch : dernier en vie de ton équipe face à 2 adversaires ou plus, manche gagnée.
     let clutchVs = 0;
-    if (team != null) {
+    if (team && won) {
       const teamDead = new Set(); const enemyDead = new Set();
-      const teamSize = Math.max(1, new Set(roster.filter((p) => Number(p.team_number) === Number(team)).map((p) => String(p.steamid))).size || 5);
-      const enemySize = Math.max(1, new Set(roster.filter((p) => p.team_number != null && Number(p.team_number) !== Number(team) && Number(p.team_number) > 1).map((p) => String(p.steamid))).size || 5);
-      for (const d of list) {
+      for (const d of info.deaths) {
         if (Number(d.user_team_num) === Number(team)) teamDead.add(String(d.user_steamid)); else enemyDead.add(String(d.user_steamid));
-        const meAlive = !teamDead.has(me);
-        if (!clutchVs && meAlive && teamSize - teamDead.size === 1 && enemySize - enemyDead.size >= 2) clutchVs = enemySize - enemyDead.size;
+        if (!clutchVs && !teamDead.has(me) && teamDead.size === 4 && 5 - enemyDead.size >= 2) clutchVs = 5 - enemyDead.size;
       }
-      if (!won) clutchVs = 0;
     }
 
     const n = mine.length;
     const heads = mine.filter((d) => d.headshot).length;
     let tag = null;
     if (n >= 5) tag = 'Ace';
-    else if (clutchVs >= 2) tag = `1 contre ${clutchVs}`;
-    else if (n >= 3) tag = `${n} kills`;
-    else if (n === 2 && heads === 2) tag = '2 têtes';
+    else if (clutchVs >= 2) tag = `Clutch 1v${clutchVs}`;
+    else if (n >= 3) tag = `${n}K`;
+    else if (n === 2 && heads === 2) tag = '2 HS';
     if (!tag) continue;
-
-    const first = mine[0].tick; const last = mine[mine.length - 1].tick;
-    const start = Math.max(0, first - 5 * TICKRATE);
-    const endTick = last + 3 * TICKRATE;
-    const weapons = [...new Set(mine.map((d) => d.weapon))];
     highlights.push({
-      id: `r${round + 1}`,
-      round: round + 1,
-      tag,
+      id: `r${info.round}`, round: info.round, tag,
       kind: n >= 5 ? 'Aces' : clutchVs >= 2 ? 'Clutchs' : n >= 3 ? 'Multi-kills' : 'Headshots',
-      kills: n,
-      headshots: heads,
-      weapon: weapons.join(', '),
-      startTick: start,
-      endTick,
-      seconds: Math.round((endTick - start) / TICKRATE),
-      killOffsets: mine.map((d) => Math.round(((d.tick - start) / TICKRATE) * 10) / 10)
+      kills: n, headshots: heads, ticks: mine.map((d) => d.tick),
+      weapon: [...new Set(mine.map((d) => weaponName(d.weapon)))].join(', ')
     });
   }
 
   return {
-    map: (header.map_name || '').replace(/^de_/, '').replace(/^\w/, (c) => c.toUpperCase()) || 'Inconnue',
+    analysisVersion: ANALYSIS_VERSION,
+    map: mapName(header.map_name),
     playerName: myName,
     kills: kills.length,
+    deaths: myDeaths,
+    assists,
     headshots: kills.filter((k) => k.headshot).length,
     roundsWon,
     roundsLost,
+    result: roundsWon > roundsLost ? 'win' : roundsWon < roundsLost ? 'loss' : 'draw',
+    rounds: roundList,
     killList: kills,
     highlights
   };
+}
+
+// Transforme les kills choisis en passages à filmer : un passage par manche,
+// coupé en plusieurs si les kills sont trop éloignés pour un seul clip.
+function segmentsFor(match, ticks, maxSeconds) {
+  const chosen = match.killList.filter((k) => ticks.includes(k.tick)).sort((a, b) => a.tick - b.tick);
+  const segs = [];
+  for (const k of chosen) {
+    const last = segs[segs.length - 1];
+    const span = last ? (k.tick - last.startTick) / TICKRATE + 2 : 0;
+    if (last && last.round === k.round && span <= maxSeconds) {
+      last.kills.push(k);
+      last.endTick = k.tick + 2 * TICKRATE;
+    } else {
+      segs.push({ round: k.round, kills: [k], startTick: Math.max(0, k.tick - 4 * TICKRATE), endTick: k.tick + 2 * TICKRATE });
+    }
+  }
+  return segs.map((sgm) => {
+    const n = sgm.kills.length;
+    const hl = match.highlights.find((h) => h.round === sgm.round && h.kills === n);
+    const tag = hl ? hl.tag : n > 1 ? `${n}K` : sgm.kills[0].headshot ? 'HS' : 'Kill';
+    return {
+      ...sgm,
+      id: `r${sgm.round}-${sgm.kills[0].tick}`,
+      tag,
+      kind: hl ? hl.kind : n > 1 ? 'Multi-kills' : 'Kills',
+      weapon: [...new Set(sgm.kills.map((k) => k.weapon))].join(', '),
+      seconds: Math.round((sgm.endTick - sgm.startTick) / TICKRATE),
+      killOffsets: sgm.kills.map((k) => Math.round(((k.tick - sgm.startTick) / TICKRATE) * 10) / 10)
+    };
+  });
 }
 
 // ---------- Matchs enregistrés ----------
@@ -357,8 +424,18 @@ function watchReplays() {
   }).catch(() => { /* CS2 pas installé */ });
 }
 
+// Les matchs analysés par une ancienne version sont refaits (score, armes, kills un par un).
+async function upgradeOldMatches() {
+  const me = settings.load().steam.steamId64;
+  if (!me) return;
+  for (const m of listMatches()) {
+    if ((m.analysisVersion || 1) >= ANALYSIS_VERSION || !m.demoPath || !fs.existsSync(m.demoPath)) continue;
+    try { saveMatch({ ...m, ...analyzeDemo(m.demoPath, me), recorded: m.recorded || [] }); } catch { /* démo illisible */ }
+  }
+}
+
 function startAuto() {
-  autoConfigure().then(importReplays).catch(() => {});
+  autoConfigure().then(upgradeOldMatches).then(importReplays).catch(() => {});
   watchReplays();
   const tick = async () => {
     const s = settings.load().steam;
@@ -419,13 +496,14 @@ function connectConsole(port, timeoutMs = 180000) {
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function recordHighlights(matchId, recorder, onlyIds = null) {
+// Filme dans CS2 les kills choisis : un clip par passage, et en option une vidéo qui les enchaîne.
+async function recordKills(matchId, recorder, { ticks, combine = false } = {}) {
   const m = listMatches().find((x) => x.id === matchId);
   if (!m) throw new Error('Match introuvable.');
   if (!m.demoPath || !fs.existsSync(m.demoPath)) throw new Error('La démo de ce match a été supprimée.');
-  const list = m.highlights.filter((h) => !onlyIds || onlyIds.includes(h.id));
-  if (!list.length) throw new Error('Aucun moment fort à filmer.');
   const s = settings.load();
+  const segs = segmentsFor(m, ticks || [], Math.max(10, s.bufferSeconds));
+  if (!segs.length) throw new Error('Choisis au moins un kill.');
   const { root, exe } = await findCs2();
 
   const destDir = path.join(root, 'game', 'csgo', 'fragbox');
@@ -433,7 +511,7 @@ async function recordHighlights(matchId, recorder, onlyIds = null) {
   fs.copyFileSync(m.demoPath, path.join(destDir, `${m.id}.dem`));
 
   const port = 2121;
-  log('Ouverture de CS2 avec la démo…');
+  log(`Ouverture de CS2 avec la démo (${segs.length} passage${segs.length > 1 ? 's' : ''} à filmer)…`);
   const game = spawn(exe, ['-netconport', String(port), '-novid', '-console', '+playdemo', `fragbox/${m.id}`], { detached: true, stdio: 'ignore' });
   game.unref();
   const sock = await connectConsole(port);
@@ -444,44 +522,56 @@ async function recordHighlights(matchId, recorder, onlyIds = null) {
   send('cl_draw_only_deathnotices 1');
   send('demo_timescale 1');
 
+  const accountId = (BigInt(s.steam.steamId64) - 76561197960265728n).toString();
   const name = m.playerName || s.steam.playerName;
-  for (const h of list) {
-    log(`Manche ${h.round} : ${h.tag}…`);
+  const files = [];
+  for (const [i, h] of segs.entries()) {
+    log(`Passage ${i + 1} sur ${segs.length} : manche ${h.round}, ${h.tag}…`);
     send('demo_pause');
     send(`demo_gototick ${h.startTick}`);
     await wait(3000);
+    send(`spec_player_by_accountid ${accountId}`);
     if (name) send(`spec_player "${name.replace(/"/g, '')}"`);
     send('spec_mode 4');
     send('demo_resume');
-    const secs = Math.min(h.seconds, s.bufferSeconds + 6);
-    await wait(secs * 1000 + 800);
+    await wait(h.seconds * 1000 + 800);
     send('demo_pause');
     await wait(1500);
     try {
       const file = await recorder.saveClip({
-        seconds: secs,
+        seconds: h.seconds,
         source: 'démo',
         meta: {
           game: 'Counter-Strike 2', title: `${h.tag} en manche ${h.round}`, map: m.map, weapon: h.weapon,
-          tag: h.tag, kind: h.kind, kills: h.kills, killOffsets: h.killOffsets, matchId: m.id
+          tag: h.tag, kind: h.kind, kills: h.kills.length, headshots: h.kills.filter((k) => k.headshot).length,
+          killOffsets: h.killOffsets, matchId: m.id
         }
       });
-      m.recorded.push({ id: h.id, file });
+      files.push(file);
+      m.recorded = [...(m.recorded || []), { id: h.id, ticks: h.kills.map((k) => k.tick), file }];
       saveMatch(m);
     } catch (e) { log(`Clip raté : ${e.message}`); }
   }
   send('cl_draw_only_deathnotices 0');
   send('disconnect');
   sock.end();
+
+  let movie = null;
+  if (combine && files.length > 1) {
+    log('Montage de la vidéo du match…');
+    const editor = require('./editor');
+    const date = new Date(m.playedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+    movie = await editor.fragMovie({ files, title: `${m.map}, ${date}` }, recorder.encoder || 'libx264');
+  }
   if (!s.keepDemos) {
     try { fs.unlinkSync(m.demoPath); fs.unlinkSync(path.join(destDir, `${m.id}.dem`)); m.demoPath = null; saveMatch(m); } catch { /* déjà supprimée */ }
   }
-  log('Terminé : les clips sont dans ta bibliothèque.');
-  return m;
+  log(movie ? 'Terminé : la vidéo du match est dans Frag movies, les clips dans ta bibliothèque.' : 'Terminé : les clips sont dans ta bibliothèque.');
+  return { files, movie };
 }
 
 module.exports = {
   events, decodeShareCode, fetchNewShareCodes, syncMatches, processDemoFile, analyzeDemo,
-  listMatches, recordHighlights, connectBot, disconnectBot, setGuardAsker, findCs2,
+  listMatches, recordKills, connectBot, disconnectBot, setGuardAsker, findCs2,
   startAuto, importReplays, detectSteamAccount
 };

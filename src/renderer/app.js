@@ -376,15 +376,87 @@ function drawHead() {
 
 // ---------- Matchs CS2 ----------
 
+// Sélection des kills à filmer, par match (gardée tant que l'app est ouverte).
+const killSel = new Map();
+function selOf(m) {
+  if (!killSel.has(m.id)) {
+    const done = new Set((m.recorded || []).flatMap((r) => r.ticks || []));
+    const pre = (m.highlights || []).flatMap((h) => h.ticks || []).filter((t) => !done.has(t));
+    killSel.set(m.id, new Set(pre));
+  }
+  return killSel.get(m.id);
+}
+const resultLabel = (m) => ({ win: 'Victoire', loss: 'Défaite', draw: 'Égalité' }[m.result] || '');
+
+function matchRow(m) {
+  const open = state.openMatch === m.id;
+  const hs = m.kills ? Math.round((m.headshots / m.kills) * 100) : 0;
+  return `<article class="mrow${open ? ' open' : ''}" aria-labelledby="m-${esc(m.id)}">
+    <button class="mrow-head" data-open-match="${esc(m.id)}" aria-expanded="${open}">
+      <span class="map-tile ${esc(m.result || '')}"><span aria-hidden="true">${esc(m.map)}</span></span>
+      <span class="mrow-title"><b id="m-${esc(m.id)}">${esc(m.map)}</b><span class="sub">${esc(fmtWhen(m.playedAt))}</span></span>
+      ${m.result ? `<span class="result ${esc(m.result)}">${resultLabel(m)}<b>${m.roundsWon} – ${m.roundsLost}</b></span>` : '<span></span>'}
+      <span class="kda"><b>${m.kills} / ${m.deaths ?? '–'} / ${m.assists ?? '–'}</b><span>K / D / A</span></span>
+      <span class="kda"><b>${hs} %</b><span>à la tête</span></span>
+      <span class="mrow-tags">${(m.highlights || []).slice(0, 3).map((h) => `<span class="pill${h.tag === 'Ace' ? ' ace' : ''}">${esc(h.tag)}</span>`).join('')}</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true" class="chev"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+    ${open ? matchDetail(m) : ''}
+  </article>`;
+}
+
+function matchDetail(m) {
+  const sel = selOf(m);
+  const done = new Set((m.recorded || []).flatMap((r) => r.ticks || []));
+  const byRound = new Map();
+  for (const k of m.killList || []) {
+    if (!byRound.has(k.round)) byRound.set(k.round, []);
+    byRound.get(k.round).push(k);
+  }
+  const rounds = m.rounds || [];
+  const strip = rounds.length ? `<div class="rounds" role="img" aria-label="Manches gagnées et perdues">${rounds.map((r) =>
+    `<span class="rd ${r.won === true ? 'w' : r.won === false ? 'l' : ''}" title="Manche ${r.round}${r.kills ? `, ${r.kills} kill${r.kills > 1 ? 's' : ''}` : ''}">${r.kills ? `<i>${r.kills}</i>` : ''}</span>`).join('')}</div>` : '';
+  const hls = (m.highlights || []).length ? `<div class="hl-tiles">${m.highlights.map((h) => {
+    const all = (h.ticks || []).every((t) => sel.has(t));
+    return `<button class="hl-tile${all ? ' on' : ''}" data-hl-pick="${esc(m.id)}|${h.round}" aria-pressed="${all}">
+      <span class="pill${h.tag === 'Ace' ? ' ace' : ''}">${esc(h.tag)}</span>
+      <b>Manche ${h.round}</b><span class="sub">${esc(h.weapon)}</span></button>`;
+  }).join('')}</div>` : '<p class="sub" style="margin:0">Pas de multi-kill ni de clutch dans ce match : choisis tes kills un par un ci-dessous.</p>';
+  const kills = [...byRound.entries()].map(([round, list]) => `<div class="kround">
+    <span class="kround-n">Manche ${round}</span>
+    <div class="kround-list">${list.map((k) => `<label class="kill${done.has(k.tick) ? ' done' : ''}">
+      <input type="checkbox" data-kill="${esc(m.id)}|${k.tick}" ${sel.has(k.tick) ? 'checked' : ''}>
+      <span class="w">${esc(k.weapon)}</span>${k.headshot ? '<span class="hs">HS</span>' : ''}${k.wallbang ? '<span class="tagx">À travers</span>' : ''}${k.noscope ? '<span class="tagx">No-scope</span>' : ''}
+      <span class="victim">${esc(k.victim)}</span>${done.has(k.tick) ? '<span class="done">Filmé</span>' : ''}</label>`).join('')}</div>
+  </div>`).join('');
+  const n = sel.size;
+  return `<div class="mdetail">
+    ${strip}
+    <h3 class="mh">Moments forts</h3>
+    ${hls}
+    <h3 class="mh">Tous tes kills</h3>
+    ${kills ? `<div class="klist">${kills}</div>` : '<p class="sub">Aucun kill trouvé dans ce match. Si ton SteamID a changé, vérifie-le dans le panneau Steam plus bas.</p>'}
+    <div class="make-bar">
+      <span><b>${n}</b> kill${n > 1 ? 's' : ''} choisi${n > 1 ? 's' : ''}</span>
+      <label class="check"><input type="checkbox" id="combine-${esc(m.id)}" ${n > 1 ? 'checked' : ''}> Assembler en une vidéo du match</label>
+      <span class="spacer"></span>
+      ${m.demoPath ? '' : '<span class="sub">La démo a été supprimée.</span>'}
+      <button class="btn primary" data-record="${esc(m.id)}" ${n && m.demoPath ? '' : 'disabled'}>Créer la vidéo</button>
+    </div>
+    <p class="sub" style="margin:0">CS2 s'ouvre, rejoue la démo à la première personne et filme chaque kill. Ne touche à rien pendant le tournage.</p>
+  </div>`;
+}
+
 async function viewMatches() {
   const s = state.settings || {};
   const st = s.steam || {};
   const ready = st.apiKey && st.steamId64 && st.authCode && st.lastShareCode;
   const botOk = !!st.botRefreshToken;
+  if (state.openMatch === undefined && state.matches.length) state.openMatch = state.matches[0].id;
 
   const setup = `<section class="section" aria-labelledby="easyTitle">
     <h2 id="easyTitle">Le plus simple : depuis CS2</h2>
-    <p>Dans CS2, onglet Regarder, puis Tes matchs : clique sur Télécharger à côté d'un match. Fragbox repère la démo toute seule, trouve tes kills et l'ajoute ici. Aucun réglage n'est nécessaire.</p>
+    <p>Dans CS2, onglet Regarder, puis Tes matchs : clique sur Télécharger à côté d'un match. Fragbox repère la démo toute seule, trouve tes kills et l'ajoute ici.</p>
     <div class="actions"><button class="btn" id="scanReplays">Analyser les démos déjà téléchargées</button></div>
   </section>
   <section class="section" aria-labelledby="setupTitle">
@@ -410,39 +482,37 @@ async function viewMatches() {
     <div class="actions"><button class="btn" id="botLogin">${botOk ? 'Reconnecter ce compte' : 'Connecter ce compte'}</button>${botOk ? '<span class="done">Compte connecté</span>' : ''}</div>
   </section>`;
 
-  const matches = state.matches.map((m) => `<article class="match" aria-labelledby="m-${esc(m.id)}">
-    <div class="match-head"><h2 id="m-${esc(m.id)}">${esc(m.map)}</h2><span class="sub">${esc(fmtWhen(m.playedAt))}</span></div>
-    <div class="stats">
-      <div class="stat"><b>${m.kills}</b><span>kills</span></div>
-      <div class="stat"><b>${m.headshots}</b><span>à la tête</span></div>
-      <div class="stat"><b>${m.roundsWon}–${m.roundsLost}</b><span>manches</span></div>
-      <div class="stat"><b>${m.highlights.length}</b><span>moments forts</span></div>
-    </div>
-    ${m.highlights.length ? `<div class="hl-list">${m.highlights.map((h) => {
-      const done = (m.recorded || []).some((r) => r.id === h.id);
-      return `<label class="hl"><input type="checkbox" data-hl="${esc(m.id)}|${esc(h.id)}" ${done ? '' : 'checked'}>
-        <span class="pill${h.tag === 'Ace' ? ' ace' : ''}">${esc(h.tag)}</span>
-        <span>Manche ${h.round}, ${esc(h.weapon)}, ${h.seconds} s</span>
-        ${done ? '<span class="done">Filmé</span>' : '<span></span>'}</label>`;
-    }).join('')}</div>
-    <div class="actions"><button class="btn primary" data-record="${esc(m.id)}" ${m.demoPath ? '' : 'disabled'}>Filmer la sélection dans CS2</button>
-      <span class="sub" style="align-self:center">${m.demoPath ? 'CS2 s\'ouvre et rejoue la démo. Ne touche à rien pendant le tournage.' : 'La démo a été supprimée.'}</span></div>`
-    : '<p class="sub" style="margin:0">Pas de multi-kill ni de clutch dans ce match.</p>'}
-  </article>`).join('');
-
+  const list = state.matches.map(matchRow).join('');
   main.innerHTML = `<div class="page">
     <div class="page-head"><h1>Matchs CS2</h1>
       <button class="btn" id="importDemo">Importer une démo</button>
-      <button class="btn primary" id="sync" ${ready && botOk ? '' : 'disabled'}>Chercher mes nouveaux matchs</button>
+      ${ready && botOk ? '<button class="btn primary" id="sync">Chercher mes nouveaux matchs</button>' : '<button class="btn" id="goSetup">Relier mon compte Steam</button>'}
     </div>
-    <div class="log" id="log">${state.log.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
-    ${matches || '<div class="empty"><h2>Aucun match pour l\'instant</h2><p>Télécharge un match dans CS2 (onglet Regarder) ou relie ton compte Steam ci-dessous.</p></div>'}
-    <div class="form">${setup}</div>
+    <div class="log" id="log">${state.log.slice(-8).map((l) => `<div>${esc(l)}</div>`).join('')}</div>
+    ${list ? `<div class="mlist">${list}</div>` : '<div class="empty"><h2>Aucun match pour l\'instant</h2><p>Télécharge un match dans CS2 (onglet Regarder, puis Tes matchs) : il apparaîtra ici tout seul.</p></div>'}
+    ${list ? `<details class="setup" id="setupBox"${ready && botOk ? '' : ''}><summary>Récupération des matchs</summary><div class="form">${setup}</div></details>` : `<div class="form" id="setupBox">${setup}</div>`}
   </div>`;
 
   bindCommon();
-  $$('[data-ext]').forEach((a) => a.onclick = (e) => { e.preventDefault(); api.call('app:openExternal', a.dataset.ext); });
+  $$('[data-ext]').forEach((x) => x.onclick = (ev) => { ev.preventDefault(); api.call('app:openExternal', x.dataset.ext); });
   $('#importDemo').onclick = importDemo;
+  const goSetup = $('#goSetup');
+  if (goSetup) goSetup.onclick = () => { const b = $('#setupBox'); if (b.tagName === 'DETAILS') b.open = true; b.scrollIntoView({ behavior: 'smooth' }); };
+  $$('[data-open-match]').forEach((b) => b.onclick = () => { const id = b.dataset.openMatch; state.openMatch = state.openMatch === id ? null : id; viewMatches(); });
+  $$('[data-kill]').forEach((c) => c.onchange = () => {
+    const [id, tick] = c.dataset.kill.split('|');
+    const m = state.matches.find((x) => x.id === id); const sel = selOf(m);
+    if (c.checked) sel.add(+tick); else sel.delete(+tick);
+    const y = main.scrollTop; viewMatches(); main.scrollTop = y;
+  });
+  $$('[data-hl-pick]').forEach((b) => b.onclick = () => {
+    const [id, round] = b.dataset.hlPick.split('|');
+    const m = state.matches.find((x) => x.id === id); const sel = selOf(m);
+    const h = m.highlights.find((x) => String(x.round) === round);
+    const all = (h.ticks || []).every((t) => sel.has(t));
+    (h.ticks || []).forEach((t) => (all ? sel.delete(t) : sel.add(t)));
+    const y = main.scrollTop; viewMatches(); main.scrollTop = y;
+  });
   $('#scanReplays').onclick = async () => {
     const r = await act(() => api.call('cs2:importReplays'), (x) => (x.length ? `${x.length} match(s) ajouté(s).` : 'Aucune nouvelle démo dans CS2.'));
     if (r) { await loadMatches(); viewMatches(); }
@@ -457,20 +527,26 @@ async function viewMatches() {
     $('#botLogin').disabled = true; $('#botLogin').textContent = 'Connexion…';
     const ok = await act(() => api.call('cs2:botLogin', { user, password, isMain: $('#bMain').checked }), 'Compte connecté.');
     state.settings = await api.call('settings:get');
-    if (ok) viewMatches(); else { $('#botLogin').disabled = false; $('#botLogin').textContent = 'Connecter le bot'; }
+    if (ok) viewMatches(); else { $('#botLogin').disabled = false; $('#botLogin').textContent = 'Connecter ce compte'; }
   };
-  $('#sync').onclick = async () => {
-    $('#sync').disabled = true; $('#sync').textContent = 'Recherche…';
+  const sync = $('#sync');
+  if (sync) sync.onclick = async () => {
+    sync.disabled = true; sync.textContent = 'Recherche…';
     await act(() => api.call('cs2:sync'), (r) => (r.length ? `${r.length} match(s) ajouté(s).` : 'Tout est à jour.'));
     await loadMatches(); viewMatches();
   };
   $$('[data-record]').forEach((b) => b.onclick = async () => {
     const id = b.dataset.record;
-    const ids = $$(`[data-hl^="${CSS.escape(id)}|"]`).filter((x) => x.checked).map((x) => x.dataset.hl.split('|')[1]);
-    if (!ids.length) return toast('Coche au moins un moment fort.', 'err');
+    const m = state.matches.find((x) => x.id === id);
+    const ticks = [...selOf(m)];
+    if (!ticks.length) return toast('Choisis au moins un kill.', 'err');
+    const combine = $(`#combine-${CSS.escape(id)}`)?.checked;
     b.disabled = true; b.textContent = 'Tournage en cours…';
-    await act(() => api.call('cs2:record', id, ids), 'Tournage terminé : tes clips sont dans la bibliothèque.');
-    await loadMatches(); await loadClips(); viewMatches();
+    const r = await act(() => api.call('cs2:record', id, { ticks, combine }), (x) => (x.movie ? 'La vidéo du match est prête dans Frag movies.' : 'Tournage terminé : tes clips sont dans la bibliothèque.'));
+    killSel.delete(id);
+    await loadMatches(); await loadClips();
+    if (r && r.movie) { state.movies = await api.call('movie:list'); api.call('lib:reveal', r.movie); }
+    viewMatches();
   });
 }
 

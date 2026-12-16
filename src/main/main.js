@@ -187,7 +187,7 @@ handle('cs2:importDemo', async () => {
   if (r.canceled || !r.filePaths[0]) return null;
   return cs2.processDemoFile(r.filePaths[0]);
 });
-handle('cs2:record', (matchId, ids) => cs2.recordHighlights(matchId, recorder, ids));
+handle('cs2:record', (matchId, opts) => cs2.recordKills(matchId, recorder, opts));
 handle('cs2:importReplays', () => cs2.importReplays());
 handle('cs2:botLogin', async ({ user, password, isMain }) => {
   settings.save({ steam: { botUser: user, botRefreshToken: '', botIsMain: !!isMain } });
