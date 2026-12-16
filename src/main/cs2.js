@@ -460,7 +460,7 @@ function startAuto() {
 
 // ---------- Revoir un match en 2D, sans lancer le jeu ----------
 
-const REPLAY_VERSION = 1;
+const REPLAY_VERSION = 2;
 const STEP = 16; // un échantillon tous les 16 ticks (4 par seconde), lissé à l'affichage
 
 async function replayData(matchId) {
@@ -484,7 +484,7 @@ async function replayData(matchId) {
   const f = m.demoPath;
   const header = parser.parseHeader(f) || {};
   const NADES = { smokegrenade_detonate: 'smoke', inferno_startburn: 'fire', flashbang_detonate: 'flash', hegrenade_detonate: 'he' };
-  const all = (parser.parseEvents(f, ['round_freeze_end', 'round_end', 'round_start', 'player_death', 'bomb_planted', 'bomb_defused', 'bomb_exploded', ...Object.keys(NADES)], ['X', 'Y']) || [])
+  const all = (parser.parseEvents(f, ['round_freeze_end', 'round_end', 'round_start', 'player_death', 'bomb_planted', 'bomb_defused', 'bomb_exploded', 'smokegrenade_expired', 'inferno_expire', 'player_blind', ...Object.keys(NADES)], ['X', 'Y']) || [])
     .sort((a, b) => a.tick - b.tick);
   const of = (name) => all.filter((e) => e.event_name === name);
   const freeze = of('round_freeze_end');
@@ -517,8 +517,33 @@ async function replayData(matchId) {
   const kills = of('player_death')
     .filter((d) => sid(d.user_steamid) !== undefined)
     .map((d) => ({ t: d.tick, a: sid(d.attacker_steamid) ?? -1, v: sid(d.user_steamid), w: weaponName(d.weapon), hs: !!d.headshot }));
-  const nades = all.filter((e) => NADES[e.event_name] && e.x !== undefined)
-    .map((e) => ({ t: e.tick, type: NADES[e.event_name], x: Math.round(e.x), y: Math.round(e.y) }));
+  // Grenades : explosion, puis fin de la fumée ou du feu (même entité).
+  const ENDS = { smokegrenade_detonate: 'smokegrenade_expired', inferno_startburn: 'inferno_expire' };
+  const nades = all.filter((e) => NADES[e.event_name] && e.x !== undefined).map((e) => {
+    const endName = ENDS[e.event_name];
+    const end = endName && all.find((x) => x.event_name === endName && x.entityid === e.entityid && x.tick > e.tick);
+    return { t: e.tick, end: end ? end.tick : null, type: NADES[e.event_name], x: Math.round(e.x), y: Math.round(e.y) };
+  });
+  const blinds = all.filter((e) => e.event_name === 'player_blind' && sid(e.user_steamid) !== undefined && e.blind_duration > 0.3)
+    .map((e) => ({ t: e.tick, v: sid(e.user_steamid), d: Math.round(e.blind_duration * 10) / 10 }));
+
+  // Trajectoires des grenades lancées (une position tous les 4 ticks).
+  const THROWN = { CSmokeGrenadeProjectile: 'smoke', CMolotovProjectile: 'fire', CFlashbangProjectile: 'flash', CHEGrenadeProjectile: 'he', CDecoyProjectile: 'decoy' };
+  const throws = [];
+  try {
+    const cur = new Map();
+    for (const g of parser.parseGrenades(f) || []) {
+      const type = THROWN[g.grenade_type];
+      if (!type || g.x === null || g.x === undefined) continue;
+      let tr = cur.get(g.grenade_entity_id);
+      if (!tr || g.tick - tr.t1 > 32) {
+        tr = { type, p: sid(g.steamid) ?? -1, t0: g.tick, t1: g.tick, pts: [] };
+        cur.set(g.grenade_entity_id, tr); throws.push(tr);
+      }
+      if (g.tick - tr.t1 >= 4 || !tr.pts.length) { tr.pts.push([Math.round(g.x), Math.round(g.y)]); tr.t1 = g.tick; }
+    }
+  } catch { /* pas de trajectoires : seulement les explosions */ }
+  for (const tr of throws) tr.step = tr.pts.length > 1 ? (tr.t1 - tr.t0) / (tr.pts.length - 1) : 4;
   const bomb = all.filter((e) => /^bomb_(planted|defused|exploded)$/.test(e.event_name))
     .map((e) => ({ t: e.tick, type: e.event_name.replace('bomb_', ''), x: Math.round(e.user_X ?? 0), y: Math.round(e.user_Y ?? 0) }));
   const rounds = ends.map((e, i) => {
@@ -531,7 +556,7 @@ async function replayData(matchId) {
   const out = {
     version: REPLAY_VERSION, matchId: m.id, map: m.map, mapCode: header.map_name || m.map,
     tickrate: 64, first, step: STEP, me: idx.has(me) ? idx.get(me) : -1,
-    players, frames, kills, nades, bomb, rounds
+    players, frames, kills, nades, blinds, throws, bomb, rounds
   };
   fs.writeFileSync(cache, JSON.stringify(out));
   return { ...out, radar: radar(out.mapCode, root) };

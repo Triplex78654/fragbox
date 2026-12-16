@@ -688,7 +688,7 @@ async function openReplay(id) {
   rp = null;
   go('replay', { replayId: id });
   main.innerHTML = `<div class="page"><div class="page-head"><button class="btn small" data-go="matches">Retour aux matchs</button></div>
-    <div class="empty"><h2>Préparation du replay de ${esc(m?.map || 'ce match')}…</h2><p>Fragbox lit la démo une seule fois, quelques secondes. Les fois suivantes, le replay s'ouvre tout de suite.</p></div></div>`;
+    <div class="empty"><h2>Préparation du replay de ${esc(m?.map || 'ce match')}…</h2><p>Fragbox lit la démo une seule fois, environ 15 secondes. Les fois suivantes, le replay s'ouvre tout de suite.</p></div></div>`;
   bindCommon();
   const data = await act(() => api.call('cs2:replay', id));
   if (!data || state.view !== 'replay' || state.replayId !== id) return;
@@ -749,6 +749,81 @@ function viewReplay() {
   rp.raf = requestAnimationFrame(loop);
 }
 
+// Effets des grenades : trajectoire en vol, puis fumée, feu, flash ou explosion.
+const NADE_COLOR = { smoke: '#D9DDE4', fire: '#FF7A2E', flash: '#FFFFFF', he: '#E5484D', decoy: '#9AA0AA' };
+const rand = (seed) => { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x); };
+const easeOut = (k) => 1 - Math.pow(1 - Math.min(1, Math.max(0, k)), 3);
+
+function drawNades(g, d, r, t, px, py, units) {
+  const tr = d.tickrate;
+  // En vol
+  for (const th of d.throws || []) {
+    if (th.t1 < r.start || th.t0 > t || t > th.t1 + 2) continue;
+    const s = Math.min(th.pts.length - 1, (t - th.t0) / th.step);
+    const a = Math.floor(s), f = s - a, P = th.pts[a], Q = th.pts[Math.min(th.pts.length - 1, a + 1)];
+    const x = px(P[0] + (Q[0] - P[0]) * f), y = py(P[1] + (Q[1] - P[1]) * f);
+    const from = Math.max(0, a - Math.round(tr * 0.7 / th.step));
+    g.lineWidth = 2.5; g.lineCap = 'round';
+    for (let k = from; k < a; k++) {
+      g.strokeStyle = NADE_COLOR[th.type]; g.globalAlpha = 0.15 + 0.6 * ((k - from) / Math.max(1, a - from));
+      g.beginPath(); g.moveTo(px(th.pts[k][0]), py(th.pts[k][1])); g.lineTo(px(th.pts[k + 1][0]), py(th.pts[k + 1][1])); g.stroke();
+    }
+    g.globalAlpha = 1;
+    g.fillStyle = NADE_COLOR[th.type]; g.strokeStyle = 'rgba(10,11,14,.8)'; g.lineWidth = 2;
+    g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); g.stroke();
+  }
+  // Effets au sol
+  for (const [ni, n] of d.nades.entries()) {
+    if (n.t < r.start || n.t > t) continue;
+    const age = (t - n.t) / tr;
+    const x = px(n.x), y = py(n.y);
+    if (n.type === 'smoke') {
+      const end = n.end ? (n.end - n.t) / tr : 20;
+      if (age > end + 1.5) continue;
+      const grow = easeOut(age / 1.3), fade = age > end ? 1 - (age - end) / 1.5 : 1;
+      const R = units(175) * grow;
+      for (let k = 0; k < 9; k++) {
+        const ang = rand(ni * 31 + k) * 6.28 + age * 0.05, dist = k ? R * (0.35 + 0.3 * rand(ni * 7 + k)) : 0;
+        const cx = x + Math.cos(ang) * dist, cy = y + Math.sin(ang) * dist, rr = R * (k ? 0.55 : 0.75);
+        const gr = g.createRadialGradient(cx, cy, 0, cx, cy, rr);
+        gr.addColorStop(0, `rgba(226,230,236,${0.75 * fade})`); gr.addColorStop(1, 'rgba(200,205,214,0)');
+        g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, rr, 0, 7); g.fill();
+      }
+      g.strokeStyle = `rgba(235,238,243,${0.5 * fade})`; g.lineWidth = 2; g.beginPath(); g.arc(x, y, R, 0, 7); g.stroke();
+    } else if (n.type === 'fire') {
+      const end = n.end ? (n.end - n.t) / tr : 7;
+      if (age > end + 0.8) continue;
+      const grow = easeOut(age / 1.6), fade = age > end ? 1 - (age - end) / 0.8 : 1;
+      const R = units(150) * grow;
+      const base = g.createRadialGradient(x, y, 0, x, y, R);
+      base.addColorStop(0, `rgba(255,170,60,${0.55 * fade})`); base.addColorStop(0.7, `rgba(235,80,30,${0.4 * fade})`); base.addColorStop(1, 'rgba(200,40,20,0)');
+      g.fillStyle = base; g.beginPath(); g.arc(x, y, R, 0, 7); g.fill();
+      for (let k = 0; k < 16; k++) {
+        const ang = rand(ni * 13 + k) * 6.28, dist = R * Math.sqrt(rand(ni * 17 + k)) * 0.9;
+        const flick = 0.6 + 0.4 * Math.sin(age * 14 + k * 1.7);
+        const fx = x + Math.cos(ang) * dist, fy = y + Math.sin(ang) * dist, fr = units(30) * flick * grow;
+        const gr = g.createRadialGradient(fx, fy, 0, fx, fy, fr);
+        gr.addColorStop(0, `rgba(255,235,140,${0.9 * fade})`); gr.addColorStop(0.5, `rgba(255,120,30,${0.7 * fade})`); gr.addColorStop(1, 'rgba(230,50,20,0)');
+        g.fillStyle = gr; g.beginPath(); g.arc(fx, fy, fr, 0, 7); g.fill();
+      }
+    } else if (n.type === 'flash') {
+      if (age > 0.7) continue;
+      const k = age / 0.7, R = units(60 + 340 * easeOut(k));
+      const gr = g.createRadialGradient(x, y, 0, x, y, R);
+      gr.addColorStop(0, `rgba(255,255,255,${1 - k})`); gr.addColorStop(0.4, `rgba(255,255,240,${0.6 * (1 - k)})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, R, 0, 7); g.fill();
+      g.strokeStyle = `rgba(255,255,255,${0.8 * (1 - k)})`; g.lineWidth = 3; g.beginPath(); g.arc(x, y, R * 0.8, 0, 7); g.stroke();
+    } else if (n.type === 'he') {
+      if (age > 0.9) continue;
+      const k = age / 0.9;
+      const core = g.createRadialGradient(x, y, 0, x, y, units(140));
+      core.addColorStop(0, `rgba(255,220,120,${0.95 * (1 - k)})`); core.addColorStop(0.5, `rgba(240,90,40,${0.7 * (1 - k)})`); core.addColorStop(1, 'rgba(120,30,20,0)');
+      g.fillStyle = core; g.beginPath(); g.arc(x, y, units(140), 0, 7); g.fill();
+      g.strokeStyle = `rgba(255,140,80,${1 - k})`; g.lineWidth = 4; g.beginPath(); g.arc(x, y, units(60 + 320 * easeOut(k)), 0, 7); g.stroke();
+    }
+  }
+}
+
 function syncPlay() {
   const b = $('#rPlay'); if (!b) return;
   b.innerHTML = rp.playing ? '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>' : '<svg viewBox="0 0 24 24" class="fill"><path d="M8 5v14l11-7z"/></svg>';
@@ -785,20 +860,7 @@ function drawReplay() {
   if (rp.img?.complete && rp.img.naturalWidth) g.drawImage(rp.img, 0, 0, 1024, 1024);
   const r = d.rounds[rp.round];
   const t = rp.tick;
-  // Grenades
-  for (const n of d.nades) {
-    if (n.t < r.start || n.t > t) continue;
-    const age = (t - n.t) / d.tickrate;
-    const life = { smoke: 18, fire: 7, flash: 0.6, he: 0.6 }[n.type];
-    if (age > life) continue;
-    const fade = Math.min(1, (life - age) / 1.2);
-    g.beginPath();
-    if (n.type === 'smoke') { g.fillStyle = `rgba(200,205,215,${0.55 * fade})`; g.arc(px(n.x), py(n.y), units(144), 0, 7); }
-    else if (n.type === 'fire') { g.fillStyle = `rgba(240,110,40,${0.45 * fade})`; g.arc(px(n.x), py(n.y), units(120), 0, 7); }
-    else if (n.type === 'flash') { g.fillStyle = `rgba(255,255,255,${0.8 * fade})`; g.arc(px(n.x), py(n.y), units(90), 0, 7); }
-    else { g.fillStyle = `rgba(229,72,77,${0.5 * fade})`; g.arc(px(n.x), py(n.y), units(110), 0, 7); }
-    g.fill();
-  }
+  drawNades(g, d, r, t, px, py, units);
   // Bombe posée
   const plant = d.bomb.find((b) => b.type === 'planted' && b.t >= r.start && b.t <= Math.min(t, r.end));
   if (plant) {
@@ -826,6 +888,13 @@ function drawReplay() {
     const a = -s.yaw * Math.PI / 180;
     g.strokeStyle = col; g.lineWidth = 4;
     g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * 30, y + Math.sin(a) * 30); g.stroke();
+    const bl = (d.blinds || []).find((b) => b.v === i && t >= b.t && t <= b.t + b.d * d.tickrate);
+    if (bl) {
+      const k = 1 - (t - bl.t) / (bl.d * d.tickrate);
+      const gr = g.createRadialGradient(x, y, 4, x, y, 34);
+      gr.addColorStop(0, `rgba(255,255,255,${0.95 * k})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, 34, 0, 7); g.fill();
+    }
     g.beginPath(); g.fillStyle = col; g.arc(x, y, 13, 0, 7); g.fill();
     if (i === d.me) { g.strokeStyle = '#fff'; g.lineWidth = 4; g.beginPath(); g.arc(x, y, 18, 0, 7); g.stroke(); }
     g.font = '600 17px Manrope, sans-serif'; g.lineWidth = 4; g.strokeStyle = 'rgba(10,11,14,.85)';
