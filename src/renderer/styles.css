@@ -292,3 +292,21 @@ dialog form { display: flex; flex-direction: column; gap: 14px; }
 .kr-thumb { flex: none; width: 72px; aspect-ratio: 16 / 9; padding: 0; border: 1px solid var(--line-2); border-radius: 4px; overflow: hidden; background: #000; }
 .kr-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .kr-thumb:hover { border-color: var(--accent); }
+
+/* Partager et supprimer sur les cartes */
+.card-wrap { position: relative; display: flex; flex-direction: column; min-width: 0; }
+.card-wrap > .card { width: 100%; }
+.card-wrap .file-actions { position: absolute; top: 8px; right: 8px; opacity: 0; transition: opacity .12s; }
+.card-wrap:hover .file-actions, .card-wrap:focus-within .file-actions { opacity: 1; }
+.file-actions { display: flex; gap: 6px; }
+.icon-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.icon-btn.solid { background: rgba(16, 18, 22, .85); border-color: rgba(255, 255, 255, .12); color: #E6E8EC; }
+.icon-btn.solid:hover { background: #2A2E36; }
+.icon-btn.danger:hover { color: #FF8A8D; border-color: var(--kill); }
+.mini-wrap { display: flex; align-items: center; gap: 8px; }
+.mini-wrap .mini { flex: 1; min-width: 0; }
+.share-menu { position: fixed; z-index: 50; min-width: 220px; padding: 6px; display: flex; flex-direction: column; background: #1B1E24; border: 1px solid #343A45; border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); }
+.share-menu button { padding: 9px 12px; border: 0; border-radius: 6px; background: transparent; color: #E6E8EC; text-align: left; font: inherit; font-size: 14px; }
+.share-menu button:hover, .share-menu button:focus-visible { background: #2A2E36; outline: none; }
+@media (hover: none) { .card-wrap .file-actions { opacity: 1; } }
+.card-wrap:hover .thumb .feed, .card-wrap:focus-within .thumb .feed { opacity: 0; }

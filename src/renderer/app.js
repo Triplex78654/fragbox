@@ -154,11 +154,11 @@ function viewLibrary() {
   }
 
   const grid = list.length
-    ? `<div class="grid">${list.map((c) => `<button class="card" data-open="${esc(c.file)}">
+    ? `<div class="grid">${list.map((c) => `<div class="card-wrap"><button class="card" data-open="${esc(c.file)}">
         ${thumbHtml(c)}
         <span style="display:flex;flex-direction:column;gap:3px"><span class="card-title">${esc(c.title)}</span>
         <span class="card-meta">${esc([fmtWhen(c.createdAt), c.map].filter(Boolean).join(', '))}</span></span>
-      </button>`).join('')}</div>`
+      </button>${fileActions(c.file)}</div>`).join('')}</div>`
     : state.clips.length
       ? '<div class="empty"><h2>Aucun clip ne correspond</h2><p>Change de filtre ou efface ta recherche.</p></div>'
       : `<div class="empty"><h2>Aucun clip pour l'instant</h2>
@@ -197,6 +197,62 @@ function bindCommon() {
   $$('[data-open]').forEach((b) => b.onclick = () => openClip(b.dataset.open));
   $$('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go));
   $$('[data-discord]').forEach((b) => b.onclick = () => sendDiscord(b.dataset.discord, b));
+  $$('[data-share]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); shareMenu(b.dataset.share, b); });
+  $$('[data-delete]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); deleteFile(b.dataset.delete); });
+}
+
+const ICON_SHARE = '<svg viewBox="0 0 24 24"><path d="M4 12v7a1 1 0 001 1h14a1 1 0 001-1v-7M12 3v12M7 8l5-5 5 5"/></svg>';
+const ICON_DEL = '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
+
+function fileActions(file) {
+  return `<div class="file-actions">
+    <button class="icon-btn solid" data-share="${esc(file)}" aria-label="Partager" title="Partager">${ICON_SHARE}</button>
+    <button class="icon-btn solid danger" data-delete="${esc(file)}" aria-label="Supprimer" title="Supprimer">${ICON_DEL}</button>
+  </div>`;
+}
+
+function shareMenu(file, anchor) {
+  closeShareMenu();
+  const menu = document.createElement('div');
+  menu.className = 'share-menu'; menu.setAttribute('role', 'menu');
+  const opts = [
+    ['discord', 'Envoyer sur Discord'],
+    ['r2', 'Copier un lien public'],
+    ['drive', 'Copier dans Google Drive'],
+    ['reveal', "Afficher dans l'explorateur"]
+  ];
+  menu.innerHTML = opts.map(([k, l]) => `<button role="menuitem" data-k="${k}">${l}</button>`).join('');
+  document.body.appendChild(menu);
+  const r = anchor.getBoundingClientRect();
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - w - 8))}px`;
+  menu.style.top = `${r.bottom + 6 + h > innerHeight ? r.top - h - 6 : r.bottom + 6}px`;
+  menu.querySelector('button').focus();
+  menu.onclick = async (e) => {
+    const k = e.target.closest('button')?.dataset.k; if (!k) return;
+    closeShareMenu();
+    if (k === 'discord') await act(() => api.call('share:discord', file), 'Envoyé sur Discord.');
+    if (k === 'r2') await act(() => api.call('share:r2', file), 'Lien copié : tu peux le coller où tu veux.');
+    if (k === 'drive') await act(() => api.call('share:drive', file), 'Copié dans ton dossier Google Drive.');
+    if (k === 'reveal') api.call('lib:reveal', file);
+  };
+  setTimeout(() => {
+    document.addEventListener('click', closeShareMenu, { once: true });
+    document.addEventListener('keydown', escShare);
+  });
+}
+function escShare(e) { if (e.key === 'Escape') closeShareMenu(); }
+function closeShareMenu() { document.querySelector('.share-menu')?.remove(); document.removeEventListener('keydown', escShare); }
+
+async function deleteFile(file) {
+  const movie = state.movies.some((m) => m.file === file);
+  const what = movie ? 'ce frag movie' : 'ce clip';
+  if (!(await confirmBox(`Supprimer ${what} ?`, 'La vidéo sera supprimée de ton PC. Les liens déjà partagés ne sont pas touchés.', 'Supprimer'))) return;
+  const ok = await act(() => api.call('lib:remove', file), movie ? 'Frag movie supprimé.' : 'Clip supprimé.');
+  if (!ok) return;
+  state.queue = state.queue.filter((f) => f !== file); saveQueue();
+  await Promise.all([loadClips(), loadMatches(), api.call('movie:list').then((m) => { state.movies = m; })]);
+  if (state.view === 'clip') go('library'); else render();
 }
 
 async function sendDiscord(file, btn) {
@@ -638,7 +694,7 @@ async function viewMovies() {
           <div class="progress" id="mBar" hidden><div></div></div>
         </div>
         ${state.movies.length ? `<div style="display:flex;flex-direction:column;gap:12px"><h2 style="font-family:var(--body);font-size:15px">Tes frag movies</h2>
-          ${state.movies.map((m) => `<button class="mini" data-movie="${esc(m.file)}"><div class="thumb"><img src="${fileUrl(m.thumb)}" alt=""></div><span style="display:flex;flex-direction:column;gap:2px"><span style="font-weight:600">${esc(m.title)}</span><span class="card-meta">${esc(fmtWhen(m.createdAt))}${m.duration ? `, ${fmtDur(m.duration)}` : ''}</span></span></button>`).join('')}</div>` : ''}
+          ${state.movies.map((m) => `<div class="mini-wrap"><button class="mini" data-movie="${esc(m.file)}" title="Lire la vidéo"><div class="thumb"><img src="${fileUrl(m.thumb)}" alt=""></div><span style="display:flex;flex-direction:column;gap:2px;min-width:0"><span style="font-weight:600">${esc(m.title)}</span><span class="card-meta">${esc(fmtWhen(m.createdAt))}${m.duration ? `, ${fmtDur(m.duration)}` : ''}</span></span></button>${fileActions(m.file)}</div>`).join('')}</div>` : ''}
       </aside>
     </div>
   </div>`;
@@ -649,7 +705,7 @@ async function viewMovies() {
   $$('[data-down]').forEach((b) => b.onclick = () => move(+b.dataset.down, 1));
   $$('[data-rm]').forEach((b) => b.onclick = () => { state.queue.splice(+b.dataset.rm, 1); saveQueue(); viewMovies(); });
   $$('[data-add]').forEach((b) => b.onclick = () => { state.queue.push(b.dataset.add); saveQueue(); viewMovies(); });
-  $$('[data-movie]').forEach((b) => b.onclick = () => api.call('lib:reveal', b.dataset.movie));
+  $$('[data-movie]').forEach((b) => b.onclick = () => api.call('lib:play', b.dataset.movie));
   $('#mTitle').oninput = (e) => { try { localStorage.setItem('mTitle', e.target.value); } catch { /* rien */ } };
   $$('.aside input[type=range]').forEach((r) => { const out = r.nextElementSibling; const f = () => { out.textContent = `${Math.round(r.value * 100)}%`; }; r.oninput = f; f(); });
   $('#mMusic').onclick = async () => {

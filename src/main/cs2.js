@@ -596,7 +596,19 @@ async function recordKills(matchId, recorder, { ticks, combine = false } = {}) {
   return { files, movie };
 }
 
-module.exports = {
+// Un clip ou une vidéo supprimés disparaissent aussi des matchs.
+function forgetFile(file) {
+  for (const m of listMatches()) {
+    const rec = (m.recorded || []).filter((r) => r.file !== file);
+    if (rec.length !== (m.recorded || []).length || m.movie === file) {
+      m.recorded = rec;
+      if (m.movie === file) m.movie = null;
+      saveMatch(m);
+    }
+  }
+}
+
+module.exports = { forgetFile,
   events, decodeShareCode, fetchNewShareCodes, syncMatches, processDemoFile, analyzeDemo,
   listMatches, recordKills, connectBot, disconnectBot, setGuardAsker, findCs2,
   startAuto, importReplays, detectSteamAccount

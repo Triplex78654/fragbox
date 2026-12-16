@@ -164,8 +164,9 @@ handle('lib:list', async () => {
   if (missing.length) library.enrich(missing, (it) => send('lib:item', it));
   return items;
 });
-handle('lib:remove', (file) => library.remove(file));
+handle('lib:remove', (file) => { library.remove(file); cs2.forgetFile(file); return true; });
 handle('lib:reveal', (file) => shell.showItemInFolder(file));
+handle('lib:play', (file) => shell.openPath(file));
 handle('lib:rename', (file, title) => library.writeMeta(file, { title }));
 handle('lib:tracks', (file) => ff.probeAudioTracks(file));
 handle('lib:openFolder', () => shell.openPath(settings.load().clipsDir));

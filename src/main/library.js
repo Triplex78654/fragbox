@@ -75,7 +75,7 @@ async function enrich(items, onEach) {
 }
 
 function remove(file) {
-  for (const f of [file, file.replace(/\.mp4$/i, '.json')]) {
+  for (const f of [file, file.replace(/\.mp4$/i, '.json'), thumbPath(file)]) {
     try { fs.unlinkSync(f); } catch { /* déjà parti */ }
   }
 }
