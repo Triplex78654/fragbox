@@ -7,7 +7,7 @@ const call = async (ch, ...args) => {
   return r.data;
 };
 
-const ON = ['rec:status', 'rec:clip', 'rec:error', 'rec:clipping', 'lib:item', 'cs2:log', 'cs2:matches', 'cs2:guard', 'progress', 'update:state', 'cs2:qr', 'cs2:ranks'];
+const ON = ['rec:status', 'rec:clip', 'rec:error', 'rec:clipping', 'lib:item', 'cs2:log', 'cs2:matches', 'cs2:guard', 'progress', 'update:state', 'cs2:qr', 'cs2:ranks', 'map3d:progress'];
 
 contextBridge.exposeInMainWorld('fragbox', {
   call,

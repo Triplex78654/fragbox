@@ -535,7 +535,7 @@ function cancelQr() { if (qrSession) { try { qrSession.cancelLoginAttempt(); } c
 
 // ---------- Revoir un match en 2D, sans lancer le jeu ----------
 
-const REPLAY_VERSION = 3;
+const REPLAY_VERSION = 4;
 const STEP = 16; // un échantillon tous les 16 ticks (4 par seconde), lissé à l'affichage
 
 async function replayData(matchId) {
@@ -570,7 +570,7 @@ async function replayData(matchId) {
   const last = ends[ends.length - 1].tick + 64 * 4;
   const ticks = [];
   for (let t = first; t <= last; t += STEP) ticks.push(t);
-  const rows = parser.parseTicks(f, ['X', 'Y', 'yaw', 'health', 'team_num', 'is_alive'], ticks) || [];
+  const rows = parser.parseTicks(f, ['X', 'Y', 'Z', 'yaw', 'health', 'team_num', 'is_alive'], ticks) || [];
 
   const players = [];
   const idx = new Map();
@@ -584,7 +584,7 @@ async function replayData(matchId) {
     if (i === undefined) continue;
     if (!byTick.has(r.tick)) byTick.set(r.tick, new Array(players.length).fill(null));
     const alive = r.is_alive && r.health > 0;
-    byTick.get(r.tick)[i] = [Math.round(r.X), Math.round(r.Y), Math.round(r.yaw || 0), alive ? r.health : 0, Number(r.team_num)];
+    byTick.get(r.tick)[i] = [Math.round(r.X), Math.round(r.Y), Math.round(r.yaw || 0), alive ? r.health : 0, Number(r.team_num), Math.round(r.Z || 0)];
   }
   const frames = ticks.map((t) => (byTick.get(t) || []).map((p) => p || 0));
 
@@ -601,7 +601,7 @@ async function replayData(matchId) {
   const nades = all.filter((e) => NADES[e.event_name] && e.x !== undefined).map((e) => {
     const endName = ENDS[e.event_name];
     const end = endName && all.find((x) => x.event_name === endName && x.entityid === e.entityid && x.tick > e.tick);
-    return { t: e.tick, end: end ? end.tick : null, type: NADES[e.event_name], x: Math.round(e.x), y: Math.round(e.y) };
+    return { t: e.tick, end: end ? end.tick : null, type: NADES[e.event_name], x: Math.round(e.x), y: Math.round(e.y), z: Math.round(e.z || 0) };
   });
   const blinds = all.filter((e) => e.event_name === 'player_blind' && sid(e.user_steamid) !== undefined && e.blind_duration > 0.3)
     .map((e) => ({ t: e.tick, v: sid(e.user_steamid), d: Math.round(e.blind_duration * 10) / 10 }));
@@ -619,7 +619,7 @@ async function replayData(matchId) {
         tr = { type, p: sid(g.steamid) ?? -1, t0: g.tick, t1: g.tick, pts: [] };
         cur.set(g.grenade_entity_id, tr); throws.push(tr);
       }
-      if (g.tick - tr.t1 >= 4 || !tr.pts.length) { tr.pts.push([Math.round(g.x), Math.round(g.y)]); tr.t1 = g.tick; }
+      if (g.tick - tr.t1 >= 4 || !tr.pts.length) { tr.pts.push([Math.round(g.x), Math.round(g.y), Math.round(g.z || 0)]); tr.t1 = g.tick; }
     }
   } catch { /* pas de trajectoires : seulement les explosions */ }
   for (const tr of throws) tr.step = tr.pts.length > 1 ? (tr.t1 - tr.t0) / (tr.pts.length - 1) : 4;
@@ -744,6 +744,12 @@ async function watchDemo(matchId) {
 }
 
 // Image de la carte pour chaque match.
+async function map3dStatus(map) { return require('./map3d').status(map); }
+async function map3dBuild(map, opts, onProgress) {
+  const { root } = await findCs2();
+  return require('./map3d').build(map, root, opts, onProgress);
+}
+
 async function killIcons() {
   let root = null;
   try { ({ root } = await findCs2()); } catch { /* CS2 absent */ }
@@ -837,7 +843,7 @@ function forgetFile(file) {
   }
 }
 
-module.exports = { killIcons, forgetFile, watchDemo, withMapImages, replayData, qrLogin, cancelQr, loadRanks,
+module.exports = { map3dStatus, map3dBuild, killIcons, forgetFile, watchDemo, withMapImages, replayData, qrLogin, cancelQr, loadRanks,
   events, decodeShareCode, fetchNewShareCodes, syncMatches, processDemoFile, analyzeDemo,
   listMatches, recordKills, connectBot, disconnectBot, setGuardAsker, findCs2,
   startAuto, importReplays, detectSteamAccount

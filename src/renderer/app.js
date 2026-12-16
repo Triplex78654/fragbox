@@ -714,7 +714,7 @@ async function openReplay(id) {
   bindCommon();
   const data = await act(() => api.call('cs2:replay', id));
   if (!data || state.view !== 'replay' || state.replayId !== id) return;
-  rp = { data, round: 0, tick: data.rounds[0].live - 64 * 2, playing: true, speed: 2, last: 0, img: null, raf: 0 };
+  rp = { data, round: 0, tick: data.rounds[0].live - 64 * 2, playing: true, speed: 2, last: 0, img: null, raf: 0, mode: '2d' };
   if (data.radar) { rp.img = new Image(); rp.img.src = fileUrl(data.radar.image); rp.img.onload = () => drawReplay(); }
   else rp.bounds = replayBounds(data);
   viewReplay();
@@ -734,7 +734,8 @@ function viewReplay() {
   main.innerHTML = `<div class="page replay-page">
     <div class="toolbar"><button class="btn small" data-go="matches">Retour aux matchs</button>
       <h1 class="replay-title">${esc(d.map)}<span class="sub">${esc(fmtWhen(m.playedAt))}${m.roundsWon !== undefined ? `, ${m.roundsWon} – ${m.roundsLost}` : ''}</span></h1>
-      ${m.demoPath ? `<button class="btn small spacer" data-watch="${esc(d.matchId)}" data-cs2="1">Regarder dans CS2</button>` : ''}</div>
+      <div class="seg spacer" role="group" aria-label="Vue"><button class="chip" data-mode="2d" aria-pressed="${rp.mode !== '3d'}">2D</button><button class="chip" data-mode="3d" aria-pressed="${rp.mode === '3d'}">3D</button></div>
+      ${m.demoPath ? `<button class="btn small" data-watch="${esc(d.matchId)}" data-cs2="1">Regarder dans CS2</button>` : ''}</div>
     <div class="rounds" role="tablist" aria-label="Manches">${d.rounds.map((r, i) => `<button role="tab" class="rchip w${r.winner}" data-round="${i}" aria-selected="${i === rp.round}">${r.n}</button>`).join('')}</div>
     <div class="replay">
       <div class="radar-box"><canvas id="radar" width="1024" height="1024" aria-label="Vue du dessus de la manche"></canvas><div class="feed-overlay" id="rFeed"></div></div>
@@ -750,13 +751,15 @@ function viewReplay() {
   bindCommon();
   $$('[data-watch]').forEach((b) => b.onclick = async () => { toast('Ouverture de CS2 via Steam : le match démarre dans une minute environ.', 'ok'); await act(() => api.call('cs2:watch', b.dataset.watch)); });
   $$('[data-round]').forEach((b) => b.onclick = () => setRound(+b.dataset.round));
+  $$('[data-mode]').forEach((b) => b.onclick = () => { if (rp.mode === b.dataset.mode) return; rp.mode = b.dataset.mode; close3D(); viewReplay(); });
+  if (rp.mode === '3d') open3D(); else close3D();
   $('#rPlay').onclick = () => { rp.playing = !rp.playing; syncPlay(); };
   $('#rSpeed').onchange = (e) => { rp.speed = +e.target.value; };
   $('#rSeek').oninput = (e) => { const r = d.rounds[rp.round]; rp.tick = r.start + (r.end - r.start) * (e.target.value / 1000); drawReplay(); };
   syncPlay();
   cancelAnimationFrame(rp.raf);
   const loop = (now) => {
-    if (state.view !== 'replay' || !document.getElementById('radar')) return;
+    if (state.view !== 'replay' || !document.getElementById('rSeek')) { close3D(); return; }
     const dt = rp.last ? Math.min(0.1, (now - rp.last) / 1000) : 0;
     rp.last = now;
     if (rp.playing) {
@@ -868,12 +871,15 @@ function sampleAt(d, tick) {
     const p = A[i], q = B[i] || p;
     if (!p) return null;
     let dy = q[2] - p[2]; if (dy > 180) dy -= 360; if (dy < -180) dy += 360;
-    return { x: p[0] + (q[0] - p[0]) * f, y: p[1] + (q[1] - p[1]) * f, yaw: p[2] + dy * f, hp: p[3], team: p[4] };
+    return { x: p[0] + (q[0] - p[0]) * f, y: p[1] + (q[1] - p[1]) * f, z: (p[5] || 0) + ((q[5] || 0) - (p[5] || 0)) * f, yaw: p[2] + dy * f, hp: p[3], team: p[4] };
   });
 }
 
 function drawReplay() {
-  const c = document.getElementById('radar'); if (!c || !rp) return;
+  if (!rp) return;
+  if (rp.mode === '3d') draw3D(rp.tick);
+  // En 3D, le radar est dessiné hors écran : le fil des kills et les équipes restent à jour.
+  const c = document.getElementById('radar') || (rp.off ||= Object.assign(document.createElement('canvas'), { width: 1024, height: 1024 }));
   const d = rp.data, g = c.getContext('2d');
   const cal = d.radar || rp.bounds;
   const px = (x) => (x - cal.posX) / cal.scale, py = (y) => (cal.posY - y) / cal.scale;
@@ -948,6 +954,181 @@ function drawReplay() {
     }).join('');
     if (teams.dataset.html !== html) { teams.dataset.html = html; teams.innerHTML = html; }
   }
+}
+
+// ---------- Vue 3D du replay (vraie carte extraite de CS2) ----------
+
+const S3 = 0.0254; // unités Source → mètres, axes comme l'export glTF : (y, z, x)
+const v3 = (x, y, z) => new THREE.Vector3(y * S3, z * S3, x * S3);
+let w3 = null; // monde 3D
+
+function labelSprite(text, color) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.font = '600 30px Manrope, sans-serif'; g.textAlign = 'center'; g.lineWidth = 6;
+  g.strokeStyle = 'rgba(10,11,14,.9)'; g.strokeText(text.slice(0, 16), 128, 42); g.fillStyle = color; g.fillText(text.slice(0, 16), 128, 42);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
+  sp.scale.set(1.6, 0.4, 1); sp.renderOrder = 10;
+  return sp;
+}
+
+async function open3D() {
+  const box = $('.radar-box'); if (!box || !rp) return;
+  const st = await api.call('map3d:status', rp.data.mapCode || rp.data.map);
+  if (!st.ready) return prepare3D(box);
+  box.classList.add('three');
+  box.innerHTML = `<div id="view3d"></div><div class="feed-overlay" id="rFeed"></div>
+    <div class="cam3d"><label class="sr" for="camSel">Caméra</label><select id="camSel"><option value="-1">Caméra libre</option>${rp.data.players.map((p, i) => `<option value="${i}" ${i === rp.data.me ? 'selected' : ''}>Suivre ${esc(p.name)}</option>`).join('')}</select></div>
+    <div class="loading3d" id="load3d">Chargement de la carte 3D…</div>`;
+  const el = $('#view3d');
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+  renderer.setSize(el.clientWidth, el.clientHeight);
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  el.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#9FB4C8');
+  scene.fog = new THREE.Fog('#9FB4C8', 120, 400);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x555048, 1.1));
+  const sun = new THREE.DirectionalLight(0xfff1dc, 0.9); sun.position.set(40, 80, 20); scene.add(sun);
+  const camera = new THREE.PerspectiveCamera(70, el.clientWidth / el.clientHeight, 0.1, 2000);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  w3 = { renderer, scene, camera, controls, el, players: [], fx: new THREE.Group(), follow: rp.data.me, ready: false };
+  scene.add(w3.fx);
+  $('#camSel').onchange = (e) => {
+    w3.follow = +e.target.value;
+    if (w3.follow < 0) { const t = w3.controls.target; w3.camera.position.set(t.x, t.y + 45, t.z + 35); }
+  };
+  new ResizeObserver(() => { if (!w3) return; renderer.setSize(el.clientWidth, el.clientHeight); camera.aspect = el.clientWidth / el.clientHeight; camera.updateProjectionMatrix(); }).observe(el);
+
+  // Joueurs
+  for (const p of rp.data.players) {
+    const grp = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 1.45, 16), mat); body.position.y = 0.72;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), mat); head.position.y = 1.62;
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.5, 10), mat); nose.rotation.x = Math.PI / 2; nose.position.set(0, 1.4, 0.45);
+    const label = labelSprite(p.name, '#ffffff'); label.position.y = 2.3;
+    grp.add(body, head, nose, label);
+    const dead = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.08, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    dead.rotation.x = Math.PI / 2; dead.visible = false;
+    scene.add(grp, dead);
+    w3.players.push({ grp, mat, dead });
+  }
+
+  const loader = new THREE.GLTFLoader();
+  const code = String(rp.data.mapCode || '').startsWith('de_') ? rp.data.mapCode : st.file.split(/[\\/]/).pop().replace('.glb', '');
+  loader.load(st.url || `fbx://maps3d/${encodeURIComponent(code)}/${encodeURIComponent(code)}.glb`, (gltf) => {
+    if (!w3) return;
+    gltf.scene.traverse((o) => { if (o.isMesh && o.material) { o.material.side = THREE.DoubleSide; } });
+    scene.add(gltf.scene);
+    $('#load3d')?.remove();
+    w3.ready = true;
+    const p0 = sampleAt(rp.data, rp.tick).find(Boolean);
+    if (p0) { const v = v3(p0.x, p0.y, p0.z); camera.position.set(v.x + 15, v.y + 25, v.z + 15); controls.target.copy(v); }
+  }, (e) => { const l = $('#load3d'); if (l && e.total) l.textContent = `Chargement de la carte 3D… ${Math.round((e.loaded / e.total) * 100)} %`; },
+  (err) => { const l = $('#load3d'); if (l) l.textContent = `La carte 3D n'a pas pu être chargée : ${err.message || err}`; });
+}
+
+function close3D() {
+  if (!w3) return;
+  try { w3.renderer.dispose(); w3.renderer.forceContextLoss(); } catch { /* déjà libéré */ }
+  w3 = null;
+}
+
+function prepare3D(box) {
+  box.classList.add('three');
+  box.innerHTML = `<div class="prep3d"><h3>Carte 3D de ${esc(rp.data.map)}</h3>
+    <p>Fragbox extrait la vraie carte de tes fichiers CS2, une seule fois. Il utilise l'outil libre Source 2 Viewer, téléchargé automatiquement la première fois (environ 70 Mo).</p>
+    <label class="check"><input type="checkbox" id="tex3d" checked> Avec les textures (plus joli, quelques centaines de Mo sur ton disque)</label>
+    <div class="actions"><button class="btn primary" id="go3d">Préparer la carte 3D</button></div>
+    <div class="progress" id="bar3d" hidden><div></div></div><p class="sub" id="txt3d"></p></div>`;
+  $('#go3d').onclick = async () => {
+    $('#go3d').disabled = true; $('#bar3d').hidden = false;
+    const off = api.on('map3d:progress', (p) => {
+      const t = $('#txt3d'); if (t) t.textContent = p.text || '';
+      const b = $('#bar3d > div'); if (b && p.p !== null && p.p !== undefined) b.style.width = `${Math.round(p.p * 100)}%`;
+    });
+    const r = await act(() => api.call('map3d:build', rp.data.mapCode || rp.data.map, { textures: $('#tex3d').checked }), 'Carte 3D prête.');
+    off();
+    if (r && r.ready && rp.mode === '3d') open3D(); else if ($('#go3d')) $('#go3d').disabled = false;
+  };
+}
+
+const FX_LIFE = { smoke: 20, fire: 7, flash: 0.6, he: 0.8 };
+function draw3D(t) {
+  if (!w3 || !rp) return;
+  const d = rp.data, r = d.rounds[rp.round];
+  const now = sampleAt(d, t);
+  const deathPos = new Map();
+  for (const k of d.kills) if (k.t >= r.start && k.t <= t) { const s = sampleAt(d, k.t - 2)[k.v]; if (s) deathPos.set(k.v, s); }
+  now.forEach((s, i) => {
+    const P = w3.players[i]; if (!P) return;
+    const alive = s && s.hp > 0 && !deathPos.has(i);
+    P.grp.visible = !!alive;
+    if (s) P.mat.color.set(TEAM_COLOR[s.team] || '#bbbbbb');
+    if (alive) { P.grp.position.copy(v3(s.x, s.y, s.z || 0)); P.grp.rotation.y = (s.yaw * Math.PI) / 180; }
+    const dp = deathPos.get(i);
+    P.dead.visible = !!dp;
+    if (dp) { P.dead.position.copy(v3(dp.x, dp.y, (dp.z || 0) + 2)); P.dead.material.color.set(TEAM_COLOR[dp.team] || '#bbbbbb'); }
+  });
+  // Effets des grenades : on les recrée à chaque image (peu nombreux à la fois).
+  w3.fx.clear();
+  const tr = d.tickrate;
+  for (const th of d.throws || []) {
+    if (th.t1 < r.start || th.t0 > t || t > th.t1 + 2) continue;
+    const sIdx = Math.min(th.pts.length - 1, Math.floor((t - th.t0) / th.step));
+    const pts = th.pts.slice(Math.max(0, sIdx - 12), sIdx + 1).map((p) => v3(p[0], p[1], p[2] || 0));
+    if (pts.length > 1) w3.fx.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: NADE_COLOR[th.type], transparent: true, opacity: 0.8 })));
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: NADE_COLOR[th.type] }));
+    ball.position.copy(pts[pts.length - 1] || v3(th.pts[0][0], th.pts[0][1], th.pts[0][2] || 0)); w3.fx.add(ball);
+  }
+  for (const [ni, n] of d.nades.entries()) {
+    if (n.t < r.start || n.t > t) continue;
+    const age = (t - n.t) / tr;
+    const end = n.end ? (n.end - n.t) / tr : FX_LIFE[n.type];
+    if (age > end + 1.5) continue;
+    const c = v3(n.x, n.y, n.z || 0);
+    const fade = age > end ? Math.max(0, 1 - (age - end) / 1.5) : 1;
+    if (n.type === 'smoke') {
+      const R = 144 * S3 * easeOut(age / 1.3);
+      for (let k = 0; k < 7; k++) {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(R * (k ? 0.6 : 0.8), 14, 10), new THREE.MeshLambertMaterial({ color: 0xd8dde4, transparent: true, opacity: 0.82 * fade, depthWrite: false }));
+        const a = rand(ni * 31 + k) * 6.28;
+        m.position.set(c.x + (k ? Math.cos(a) * R * 0.45 : 0), c.y + R * (0.45 + 0.25 * rand(ni + k)), c.z + (k ? Math.sin(a) * R * 0.45 : 0));
+        w3.fx.add(m);
+      }
+    } else if (n.type === 'fire') {
+      const R = 130 * S3 * easeOut(age / 1.6);
+      const floor = new THREE.Mesh(new THREE.CircleGeometry(R, 28), new THREE.MeshBasicMaterial({ color: 0xff6a1a, transparent: true, opacity: 0.55 * fade, depthWrite: false }));
+      floor.rotation.x = -Math.PI / 2; floor.position.set(c.x, c.y + 0.05, c.z); w3.fx.add(floor);
+      for (let k = 0; k < 14; k++) {
+        const a = rand(ni * 13 + k) * 6.28, dist = R * Math.sqrt(rand(ni * 17 + k)) * 0.9, flick = 0.6 + 0.4 * Math.sin(age * 14 + k * 1.7);
+        const f = new THREE.Mesh(new THREE.ConeGeometry(0.18 * flick, 0.9 * flick, 6), new THREE.MeshBasicMaterial({ color: k % 2 ? 0xffb347 : 0xff5a1f, transparent: true, opacity: 0.85 * fade, blending: THREE.AdditiveBlending, depthWrite: false }));
+        f.position.set(c.x + Math.cos(a) * dist, c.y + 0.45 * flick, c.z + Math.sin(a) * dist); w3.fx.add(f);
+      }
+    } else if (n.type === 'flash' && age < 0.6) {
+      const k = age / 0.6;
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.5 + 6 * easeOut(k), 16, 12), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1 - k, blending: THREE.AdditiveBlending, depthWrite: false }));
+      m.position.copy(c); w3.fx.add(m);
+    } else if (n.type === 'he' && age < 0.8) {
+      const k = age / 0.8;
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.5 + 3.5 * easeOut(k), 16, 12), new THREE.MeshBasicMaterial({ color: 0xff7a2e, transparent: true, opacity: 0.9 * (1 - k), blending: THREE.AdditiveBlending, depthWrite: false }));
+      m.position.copy(c); w3.fx.add(m);
+    }
+  }
+  // Caméra qui suit un joueur, à l'épaule.
+  const f = w3.follow >= 0 ? now[w3.follow] : null;
+  if (f && f.hp > 0 && !deathPos.has(w3.follow)) {
+    const head = v3(f.x, f.y, (f.z || 0) + 64);
+    const yaw = (f.yaw * Math.PI) / 180;
+    const want = head.clone().add(new THREE.Vector3(-Math.sin(yaw) * 3.2, 1.6, -Math.cos(yaw) * 3.2));
+    w3.camera.position.lerp(want, 0.15);
+    w3.controls.target.lerp(head.clone().add(new THREE.Vector3(Math.sin(yaw) * 4, 0, Math.cos(yaw) * 4)), 0.2);
+  }
+  w3.controls.update();
+  w3.renderer.render(w3.scene, w3.camera);
 }
 
 // ---------- Statistiques façon Leetify ----------

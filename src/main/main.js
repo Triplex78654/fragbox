@@ -189,6 +189,8 @@ handle('cs2:qrStart', () => cs2.qrLogin((st) => send('cs2:qr', st)));
 handle('cs2:qrCancel', () => cs2.cancelQr());
 handle('cs2:ranks', () => cs2.loadRanks());
 handle('cs2:icons', () => cs2.killIcons());
+handle('map3d:status', (map) => cs2.map3dStatus(map));
+handle('map3d:build', (map, opts) => cs2.map3dBuild(map, opts, (p) => send('map3d:progress', p)));
 handle('cs2:sync', () => cs2.syncMatches());
 handle('cs2:importDemo', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Démo CS2', extensions: ['dem'] }] });
@@ -254,6 +256,16 @@ app.whenReady().then(() => {
     if (u.host === 'voice' && u.pathname === '/vosk-fr.tar.gz') {
       const data = fs.readFileSync(voiceModel.archive());
       return new Response(data, { headers: { 'Content-Type': 'application/gzip', 'Access-Control-Allow-Origin': '*' } });
+    }
+    // Cartes 3D extraites (fichiers .glb et leurs textures).
+    if (u.host === 'maps3d') {
+      const base = require('./map3d').mapsDir();
+      const file = path.normalize(path.join(base, decodeURIComponent(u.pathname)));
+      if (!file.startsWith(base) || !fs.existsSync(file)) return new Response('introuvable', { status: 404 });
+      const { net } = require('electron');
+      const r = await net.fetch(require('url').pathToFileURL(file).toString());
+      const type = file.endsWith('.glb') ? 'model/gltf-binary' : file.endsWith('.png') ? 'image/png' : 'application/octet-stream';
+      return new Response(r.body, { headers: { 'Content-Type': type, 'Access-Control-Allow-Origin': '*', 'Content-Length': String(fs.statSync(file).size) } });
     }
     return new Response('introuvable', { status: 404 });
   });
