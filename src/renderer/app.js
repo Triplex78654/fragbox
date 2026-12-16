@@ -393,7 +393,7 @@ function matchRow(m) {
   const hs = m.kills ? Math.round((m.headshots / m.kills) * 100) : 0;
   return `<article class="mrow${open ? ' open' : ''}" aria-labelledby="m-${esc(m.id)}">
     <button class="mrow-head" data-open-match="${esc(m.id)}" aria-expanded="${open}">
-      <span class="map-tile ${esc(m.result || '')}"><span aria-hidden="true">${esc(m.map)}</span></span>
+      ${(() => { const c0 = matchClips(m)[0]; const cl = c0 && state.clips.find((c) => c.file === c0.file); return cl ? `<span class="map-tile has-img ${esc(m.result || '')}"><img src="${fileUrl(cl.thumb)}" alt=""></span>` : `<span class="map-tile ${esc(m.result || '')}"><span aria-hidden="true">${esc(m.map)}</span></span>`; })()}
       <span class="mrow-title"><b id="m-${esc(m.id)}">${esc(m.map)}</b><span class="sub">${esc(fmtWhen(m.playedAt))}</span></span>
       ${m.result ? `<span class="result ${esc(m.result)}">${resultLabel(m)}<b>${m.roundsWon} – ${m.roundsLost}</b></span>` : '<span></span>'}
       <span class="kda"><b>${m.kills} / ${m.deaths ?? '–'} / ${m.assists ?? '–'}</b><span>K / D / A</span></span>
@@ -447,8 +447,10 @@ function matchDetail(m) {
   const hlOf = new Map((m.highlights || []).map((h) => [h.round, h.tag]));
   const rows = [...byRound.entries()].map(([round, list]) => {
     const won = result.get(round);
+    const first = clipOfTick.get(list[0].tick);
+    const shot = first && state.clips.find((x) => x.file === clips[first.i].file);
     return `<div class="kr ${won === true ? 'w' : won === false ? 'l' : ''}">
-      <span class="kr-n"><b>${round}</b><span>${won === true ? 'Gagnée' : won === false ? 'Perdue' : ''}</span></span>
+      <span class="kr-n">${shot ? `<button class="kr-thumb" data-play="${esc(m.id)}|${first.i}|0" aria-label="Revoir la manche ${round}"><img src="${fileUrl(shot.thumb)}" alt=""></button>` : ''}<span><b>${round}</b><span>${won === true ? 'Gagnée' : won === false ? 'Perdue' : ''}</span></span></span>
       <div class="kr-feed">${list.map((k) => {
         const c = clipOfTick.get(k.tick);
         const box = choosing ? `<input type="checkbox" data-kill="${esc(m.id)}|${k.tick}" ${sel.has(k.tick) ? 'checked' : ''} aria-label="Garder ce kill">` : '';
@@ -463,6 +465,9 @@ function matchDetail(m) {
 
   return `<div class="mdetail">
     ${player}
+    ${clips.length ? `<div class="mclips">${clips.map((c, i) => { const cl = state.clips.find((x) => x.file === c.file) || {}; return `<button class="mclip${i === cur ? ' on' : ''}" data-play="${esc(m.id)}|${i}|0">
+        <div class="thumb"><img src="${fileUrl(cl.thumb)}" alt="" loading="lazy"><span class="tag${c.tag === 'Ace' ? ' ace' : ''}">${esc(c.tag || 'Kill')}</span>${cl.duration ? `<span class="dur">${fmtDur(cl.duration)}</span>` : ''}</div>
+        <span class="card-title">Manche ${c.round || ''}</span></button>`; }).join('')}</div>` : ''}
     <div class="kr-head"><h3 class="mh">Tes kills, manche par manche</h3>${clips.length ? `<button class="btn small" data-choose="${esc(m.id)}">${choosing ? 'Annuler' : 'Filmer d\'autres kills'}</button>` : ''}</div>
     ${rows ? `<div class="krounds">${rows}</div>` : '<p class="sub">Aucun kill trouvé dans ce match.</p>'}
     ${choosing && clips.length ? `<div class="make-bar"><span><b>${sel.size}</b> kill${sel.size > 1 ? 's' : ''} choisi${sel.size > 1 ? 's' : ''}</span><span class="spacer"></span><button class="btn primary" data-record="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'}>Filmer ces kills</button></div>` : ''}

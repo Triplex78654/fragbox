@@ -281,3 +281,14 @@ dialog form { display: flex; flex-direction: column; gap: 14px; }
 .kf.playable { cursor: pointer; }
 .kf.playable:hover { background: rgba(229, 72, 77, .15); }
 .kf .pl { width: 12px; height: 12px; fill: var(--text); stroke: none; }
+
+.map-tile.has-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.mclips { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.mclip { display: flex; flex-direction: column; gap: 6px; padding: 0; border: 0; background: transparent; color: var(--text); text-align: left; }
+.mclip:hover .thumb, .mclip.on .thumb { border-color: var(--accent); }
+.kr { grid-template-columns: 150px 1fr auto; }
+.kr-n { flex-direction: row !important; align-items: center; gap: 10px; }
+.kr-n > span { display: flex; flex-direction: column; gap: 1px; }
+.kr-thumb { flex: none; width: 72px; aspect-ratio: 16 / 9; padding: 0; border: 1px solid var(--line-2); border-radius: 4px; overflow: hidden; background: #000; }
+.kr-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.kr-thumb:hover { border-color: var(--accent); }

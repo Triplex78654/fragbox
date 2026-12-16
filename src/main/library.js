@@ -61,7 +61,9 @@ async function list() {
 async function enrich(items, onEach) {
   for (const it of items) {
     try {
-      if (!fs.existsSync(it.thumb)) await ff.thumbnail(it.file, it.thumb, 1);
+      // Miniature prise au moment du premier kill quand on le connaît, sinon à 1 s.
+      const at = Array.isArray(it.killOffsets) && it.killOffsets.length ? Math.max(0.2, it.killOffsets[0] + 0.15) : 1;
+      if (!fs.existsSync(it.thumb)) await ff.thumbnail(it.file, it.thumb, at);
       if (!it.duration) {
         const d = await ff.probeDuration(it.file);
         writeMeta(it.file, { duration: d });
