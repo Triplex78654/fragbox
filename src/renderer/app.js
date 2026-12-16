@@ -591,6 +591,10 @@ async function viewSettings() {
         <label class="field">Adresse publique du bucket<input type="text" id="r2publicBaseUrl" value="${esc(s.r2.publicBaseUrl)}" placeholder="https://pub-xxxx.r2.dev"></label>
       </div>
     </section>
+    <section class="section"><h2>Application</h2>
+      <p>Version ${esc(state.update?.current || '')}. <span id="updateStatus">${esc(updateText(state.update))}</span></p>
+      <div class="actions"><button class="btn small" type="button" id="checkUpdate">Chercher une mise à jour</button><button class="btn small" type="button" id="makeShortcut">Remettre l'icône sur le bureau</button></div>
+    </section>
     <div class="actions"><button class="btn primary" type="button" id="saveAll">Enregistrer les réglages</button></div>
   </form></div>`;
 
@@ -612,6 +616,8 @@ async function viewSettings() {
     await saveSettings({ voiceEnabled: e.target.checked });
     if (e.target.checked) initVoice(); else stopVoice(setVoiceUi);
   };
+  $('#checkUpdate').onclick = async () => { const u = await act(() => api.call('update:check')); if (u) { setUpdateUi(u); $('#updateStatus').textContent = updateText(u); } };
+  $('#makeShortcut').onclick = () => act(() => api.call('app:shortcut'), 'Icône Fragbox ajoutée sur ton bureau.');
   $('#saveAll').onclick = async () => {
     const num = (id) => +$(`#${id}`).value;
     await saveSettings({
@@ -706,6 +712,52 @@ async function initVoice() {
   }
 }
 
+
+// ---------- Mises à jour ----------
+
+function setUpdateUi(u) {
+  state.update = u;
+  const card = $('#updateCard'); const btn = $('#updateBtn'); const bar = $('#updateBar');
+  const show = ['available', 'downloading', 'ready'].includes(u.status);
+  card.hidden = !show;
+  if (!show) return;
+  bar.hidden = u.status !== 'downloading';
+  $('#updateBar > div').style.width = `${Math.round((u.progress || 0) * 100)}%`;
+  if (u.status === 'available') {
+    $('#updateTitle').textContent = `Version ${u.latest} disponible`;
+    $('#updateSub').textContent = u.installable ? 'Tu as la version ' + u.current + '.' : 'Télécharge la nouvelle version sur GitHub.';
+    btn.textContent = u.installable ? 'Mettre à jour' : 'Télécharger';
+    btn.disabled = false;
+  } else if (u.status === 'downloading') {
+    $('#updateTitle').textContent = `Téléchargement de la ${u.latest}`;
+    $('#updateSub').textContent = `${Math.round((u.progress || 0) * 100)} %`;
+    btn.textContent = 'Téléchargement…';
+    btn.disabled = true;
+  } else {
+    $('#updateTitle').textContent = `Version ${u.latest} prête`;
+    $('#updateSub').textContent = 'Fragbox va redémarrer pour l\'installer.';
+    btn.textContent = 'Redémarrer et installer';
+    btn.disabled = false;
+  }
+  if (state.view === 'settings') { const v = $('#updateStatus'); if (v) v.textContent = updateText(u); }
+}
+
+function updateText(u) {
+  if (!u) return '';
+  return {
+    idle: '', checking: 'Recherche d\'une mise à jour…', uptodate: 'Tu as la dernière version.',
+    available: `La version ${u.latest} est disponible.`, downloading: 'Téléchargement en cours…',
+    ready: 'Mise à jour prête à installer.', error: `Impossible de vérifier : ${u.error}`
+  }[u.status] || '';
+}
+
+$('#updateBtn').onclick = () => {
+  const u = state.update || {};
+  if (u.status === 'ready') api.call('update:install');
+  else act(() => api.call('update:download'));
+};
+api.on('update:state', setUpdateUi);
+
 // ---------- Données ----------
 
 async function loadClips() { state.clips = await api.call('lib:list'); }
@@ -750,6 +802,7 @@ $('#clipBtn').onclick = () => api.call('rec:clip', 'touche').catch((e) => toast(
   saveQueue();
   await Promise.all([loadClips(), loadMatches(), api.call('movie:list').then((m) => { state.movies = m; })]);
   setRecUi(await api.call('rec:status'));
+  setUpdateUi(await api.call('update:state'));
   go('library');
   if (state.settings.voiceEnabled) initVoice(); else setVoiceUi('Commande vocale éteinte');
 })();

@@ -1,8 +1,11 @@
 name: Build Windows
 
+# Fabrique l'installateur Windows et publie une version sur GitHub
+# chaque fois que le numéro de version change dans package.json.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['package.json']
   workflow_dispatch:
 
 jobs:
@@ -17,16 +20,13 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx electron-builder --win nsis portable zip --x64 --publish never
+      - name: Fabriquer et publier
+        run: npx electron-builder --win nsis zip --x64 --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/upload-artifact@v4
         with:
           name: fragbox-windows
           path: |
-            dist/*.exe
-            dist/*.zip
-      - if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
             dist/*.exe
             dist/*.zip

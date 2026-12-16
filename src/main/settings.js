@@ -33,6 +33,7 @@ const DEFAULTS = {
   discordWebhook: '',
   r2: { accountId: '', accessKeyId: '', secretAccessKey: '', bucket: '', publicBaseUrl: '' },
   driveDir: '',                // dossier Google Drive synchronisé, vide = pas de copie
+  shortcutCreated: false,
   onboarded: false
 };
 

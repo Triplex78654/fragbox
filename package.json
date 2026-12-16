@@ -1,7 +1,7 @@
 {
   "name": "fragbox",
   "productName": "Fragbox",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Enregistre tes meilleurs moments en jeu, récupère tes démos CS2 et monte des frag movies, gratuitement et en local.",
   "main": "src/main/main.js",
   "author": "Louis Varlet",
@@ -9,7 +9,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win nsis portable zip --x64",
+    "dist": "electron-builder --win nsis zip --x64",
     "dist:dir": "electron-builder --win dir --x64"
   },
   "dependencies": {
@@ -17,6 +17,7 @@
     "@fontsource/chakra-petch": "^5.3.1",
     "@fontsource/manrope": "^5.3.2",
     "@laihoe/demoparser2": "^0.42.3",
+    "electron-updater": "^6.8.11",
     "ffmpeg-static": "^5.3.0",
     "globaloffensive": "^3.3.0",
     "steam-user": "^5.3.0",
@@ -48,16 +49,28 @@
       "signAndEditExecutable": true,
       "target": [
         "nsis",
-        "portable"
+        "zip"
       ]
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "Fragbox-Setup-${version}.${ext}"
+      "artifactName": "Fragbox-Setup-${version}.${ext}",
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Fragbox"
     },
-    "portable": {
-      "artifactName": "Fragbox-${version}-portable.${ext}"
-    }
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Triplex78654",
+        "repo": "fragbox",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Triplex78654/fragbox.git"
   }
 }

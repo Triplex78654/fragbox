@@ -19,9 +19,15 @@ Fragbox enregistre tes meilleurs moments en jeu, récupère tes démos CS2 pour 
 
 ## Installer
 
-Télécharge `Fragbox-0.1.0-win.zip`, décompresse-le où tu veux, puis lance `Fragbox.exe`. Windows SmartScreen peut prévenir que l'app n'est pas signée : clique sur « Informations complémentaires », puis « Exécuter quand même ».
+Télécharge `Fragbox-Setup-x.y.z.exe` dans la dernière version publiée ([Releases](https://github.com/Triplex78654/fragbox/releases/latest)) et lance-le. L'installateur met une icône Fragbox sur ton bureau et dans le menu Démarrer. Windows SmartScreen peut prévenir que l'app n'est pas signée : clique sur « Informations complémentaires », puis « Exécuter quand même ».
 
 Fragbox reste dans la zone de notification quand tu fermes la fenêtre. Clic droit sur l'icône pour quitter.
+
+## Mises à jour
+
+Fragbox vérifie les nouvelles versions au démarrage puis toutes les 3 heures. Quand il y en a une, un bouton « Mettre à jour » apparaît en bas à gauche : il télécharge la version, puis redémarre l'app pour l'installer. Tu peux aussi vérifier à la main dans Réglages, Application.
+
+Pour publier une version : augmente `version` dans `package.json` et pousse sur `main`. GitHub fabrique l'installateur et publie la version tout seul.
 
 ## Premiers réglages
 

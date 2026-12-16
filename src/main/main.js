@@ -12,6 +12,7 @@ const share = require('./share');
 const cs2 = require('./cs2');
 const ff = require('./ffmpeg');
 const voiceModel = require('./voiceModel');
+const updater = require('./updater');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'fbx', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }
@@ -105,6 +106,7 @@ recorder.on('clip', async (c) => {
   if (it) library.enrich([it], (done) => send('lib:item', done));
 });
 cs2.events.on('log', (m) => send('cs2:log', m));
+updater.events.on('state', (s) => send('update:state', s));
 cs2.events.on('matches', (m) => send('cs2:matches', m));
 
 let guardResolve = null;
@@ -204,10 +206,33 @@ handle('voice:model', async () => {
   return 'fbx://voice/vosk-fr.tar.gz';
 });
 
+handle('update:state', () => updater.getState());
+handle('update:check', () => updater.check());
+handle('update:download', () => updater.download());
+handle('update:install', () => updater.install());
+handle('app:shortcut', () => createDesktopShortcut(true));
+
 handle('app:openExternal', (url) => {
   if (/^https:\/\//.test(url)) shell.openExternal(url);
   return true;
 });
+
+// Raccourci sur le bureau : créé une seule fois au premier lancement (et à la demande depuis les réglages).
+function createDesktopShortcut(force = false) {
+  if (process.platform !== 'win32' || !app.isPackaged) return false;
+  const s = settings.load();
+  if (s.shortcutCreated && !force) return false;
+  const link = path.join(app.getPath('desktop'), 'Fragbox.lnk');
+  const ok = shell.writeShortcutLink(link, fs.existsSync(link) ? 'update' : 'create', {
+    target: process.execPath,
+    cwd: path.dirname(process.execPath),
+    description: 'Fragbox',
+    icon: process.execPath,
+    iconIndex: 0
+  });
+  settings.save({ shortcutCreated: true });
+  return ok;
+}
 
 // ---------- Démarrage ----------
 
@@ -230,6 +255,8 @@ app.whenReady().then(() => {
   createTray();
   registerHotkey();
   recorder.watchGames();
+  createDesktopShortcut();
+  updater.init();
   if (!settings.load().recordOnlyInGame) recorder.start();
   app.setLoginItemSettings({ openAtLogin: false });
 });
