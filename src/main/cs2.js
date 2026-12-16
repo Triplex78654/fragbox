@@ -479,14 +479,30 @@ async function findCs2() {
   throw new Error('CS2 introuvable. Indique son dossier dans Réglages → CS2.');
 }
 
-function connectConsole(port, timeoutMs = 180000) {
+async function findSteamExe() {
+  const exe = (await regQuery('HKCU\\Software\\Valve\\Steam', 'SteamExe')).replace(/\//g, '\\');
+  if (exe && fs.existsSync(exe)) return exe;
+  const dir = (await regQuery('HKCU\\Software\\Valve\\Steam', 'SteamPath')).replace(/\//g, '\\');
+  const guess = dir ? path.join(dir, 'steam.exe') : 'C:\\Program Files (x86)\\Steam\\steam.exe';
+  if (fs.existsSync(guess)) return guess;
+  throw new Error('Steam introuvable : ouvre Steam puis relance le tournage.');
+}
+
+function tryConsole(port) {
+  return new Promise((resolve) => {
+    const sock = net.createConnection({ host: '127.0.0.1', port }, () => resolve(sock));
+    sock.on('error', () => { sock.destroy(); resolve(null); });
+  });
+}
+
+function connectConsole(port, timeoutMs = 240000) {
   const started = Date.now();
   return new Promise((resolve, reject) => {
     const attempt = () => {
       const sock = net.createConnection({ host: '127.0.0.1', port }, () => resolve(sock));
       sock.on('error', () => {
         sock.destroy();
-        if (Date.now() - started > timeoutMs) reject(new Error('CS2 ne s\'est pas ouvert à temps.'));
+        if (Date.now() - started > timeoutMs) reject(new Error('CS2 ne s\'est pas ouvert à temps. Vérifie que Steam est connecté, puis relance.'));
         else setTimeout(attempt, 2000);
       });
     };
@@ -504,19 +520,28 @@ async function recordKills(matchId, recorder, { ticks, combine = false } = {}) {
   const s = settings.load();
   const segs = segmentsFor(m, ticks || [], Math.max(10, s.bufferSeconds));
   if (!segs.length) throw new Error('Choisis au moins un kill.');
-  const { root, exe } = await findCs2();
+  const { root } = await findCs2();
 
   const destDir = path.join(root, 'game', 'csgo', 'fragbox');
   fs.mkdirSync(destDir, { recursive: true });
   fs.copyFileSync(m.demoPath, path.join(destDir, `${m.id}.dem`));
 
   const port = 2121;
-  log(`Ouverture de CS2 avec la démo (${segs.length} passage${segs.length > 1 ? 's' : ''} à filmer)…`);
-  const game = spawn(exe, ['-netconport', String(port), '-novid', '-console', '+playdemo', `fragbox/${m.id}`], { detached: true, stdio: 'ignore' });
-  game.unref();
-  const sock = await connectConsole(port);
+  // CS2 doit être lancé par Steam, sinon il refuse de démarrer (« Failed to connect with local Steam Client process »).
+  let sock = await tryConsole(port);
+  if (sock) {
+    log('CS2 est déjà ouvert : chargement de la démo…');
+    sock.write(`playdemo fragbox/${m.id}\n`);
+  } else {
+    if (await cs2Running()) throw new Error('Ferme CS2, puis relance le tournage : Fragbox doit ouvrir le jeu lui-même pour le piloter.');
+    const steamExe = await findSteamExe();
+    log(`Ouverture de CS2 via Steam (${segs.length} passage${segs.length > 1 ? 's' : ''} à filmer)…`);
+    const game = spawn(steamExe, ['-applaunch', '730', '-netconport', String(port), '-novid', '-console', '+playdemo', `fragbox/${m.id}`], { detached: true, stdio: 'ignore' });
+    game.unref();
+    sock = await connectConsole(port);
+    log('CS2 est ouvert. Chargement de la démo…');
+  }
   const send = (cmd) => sock.write(`${cmd}\n`);
-  log('CS2 est ouvert. Chargement de la démo…');
   await wait(25000);
   await recorder.start();
   send('cl_draw_only_deathnotices 1');
