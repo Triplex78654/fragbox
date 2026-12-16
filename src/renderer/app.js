@@ -1,0 +1,757 @@
+(function () {
+// Interface de Fragbox.
+const { startVoice, stopVoice } = window.FragboxVoice;
+
+const api = window.fragbox;
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const main = $('#main');
+// Une miniature manquante reste invisible au lieu d'afficher une icône cassée.
+document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG') e.target.style.visibility = 'hidden'; }, true);
+
+const state = {
+  view: 'library',
+  clips: [],
+  filter: 'Tous',
+  game: null,
+  search: '',
+  current: null,
+  settings: null,
+  rec: { recording: false },
+  matches: [],
+  movies: [],
+  queue: loadQueue(),
+  log: [],
+  urls: new Map()
+};
+
+function loadQueue() { try { return JSON.parse(localStorage.getItem('queue') || '[]'); } catch { return []; } }
+function saveQueue() {
+  try { localStorage.setItem('queue', JSON.stringify(state.queue)); } catch { /* stockage indisponible */ }
+  const b = $('#queueCount');
+  b.hidden = !state.queue.length;
+  b.textContent = state.queue.length;
+}
+
+// Les chemins Windows deviennent des adresses file:// utilisables par <img> et <video>.
+function fileUrl(p) {
+  if (!p) return '';
+  const norm = p.replace(/\\/g, '/');
+  return encodeURI(`file:///${norm.replace(/^\/+/, '')}`).replace(/#/g, '%23').replace(/\?/g, '%3F');
+}
+
+function toast(msg, kind = '') {
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.textContent = msg;
+  $('#toasts').append(el);
+  setTimeout(() => el.remove(), kind === 'err' ? 8000 : 4000);
+}
+
+async function act(fn, okMsg) {
+  try {
+    const r = await fn();
+    if (okMsg) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg, 'ok');
+    return r;
+  } catch (e) {
+    toast(e.message, 'err');
+    return undefined;
+  }
+}
+
+const fmtDur = (s) => { s = Math.round(s || 0); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function fmtWhen(iso) {
+  const d = new Date(iso); const now = new Date();
+  const mins = Math.round((now - d) / 60000);
+  if (mins < 1) return "À l'instant";
+  if (mins < 60) return `Il y a ${mins} min`;
+  const days = Math.floor((new Date(now.toDateString()) - new Date(d.toDateString())) / 86400000);
+  if (days === 0) return `Aujourd'hui à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+  if (days === 1) return 'Hier';
+  if (days < 7) return d.toLocaleDateString('fr-FR', { weekday: 'long' }).replace(/^\w/, (c) => c.toUpperCase());
+  return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+}
+
+const kindOf = (c) => c.kind || (c.source === 'voix' ? 'Vocal' : c.source === 'démo' ? 'Démo' : 'Manuels');
+const tagOf = (c) => c.tag || (c.source === 'voix' ? 'Clip vocal' : c.edited ? 'Monté' : null);
+
+// ---------- Navigation ----------
+
+function go(view, extra = {}) {
+  Object.assign(state, { view }, extra);
+  $$('.nav-item').forEach((b) => b.setAttribute('aria-current', b.dataset.view === view || (view === 'clip' && b.dataset.view === 'library') ? 'page' : 'false'));
+  render();
+  main.scrollTop = 0;
+}
+
+function render() {
+  const views = { library: viewLibrary, clip: viewClip, matches: viewMatches, movies: viewMovies, settings: viewSettings };
+  (views[state.view] || viewLibrary)();
+  renderGames();
+}
+
+function renderGames() {
+  const counts = {};
+  for (const c of state.clips) if (c.game !== 'Frag movie') counts[c.game] = (counts[c.game] || 0) + 1;
+  const games = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  $('#gameList').innerHTML = games.length
+    ? games.map(([g, n]) => `<button class="game-link" data-game="${esc(g)}" aria-pressed="${state.game === g}"><span>${esc(g)}</span><span>${n}</span></button>`).join('')
+    : '<span class="side-label" style="font-weight:400">Tes jeux apparaîtront ici.</span>';
+  $$('.game-link').forEach((b) => b.onclick = () => go('library', { game: state.game === b.dataset.game ? null : b.dataset.game }));
+}
+
+// ---------- Bibliothèque ----------
+
+function feedHtml(c, max = 1) {
+  if (!c.weapon) return '';
+  const rows = Array.from({ length: Math.min(max, c.kills || 1) }, (_, i) =>
+    `<div class="feed-row"><span>Toi</span><span class="w">${esc(c.weapon.split(',')[0])}</span>${i === 0 && c.headshots ? '<span class="h">tête</span>' : ''}</div>`).join('');
+  return `<div class="feed">${rows}</div>`;
+}
+
+function thumbHtml(c, big = false) {
+  const tag = tagOf(c);
+  return `<div class="thumb${big ? ' big' : ''}">
+    ${c.map ? `<span class="ghost-map" aria-hidden="true">${esc(c.map)}</span>` : ''}
+    <img src="${fileUrl(c.thumb)}?v=${c.duration ? 1 : 0}" alt="" loading="lazy">
+    ${feedHtml(c, big ? 3 : 1)}
+    ${tag ? `<span class="tag${tag === 'Ace' ? ' ace' : ''}">${esc(tag)}</span>` : ''}
+    ${c.duration ? `<span class="dur">${fmtDur(c.duration)}</span>` : ''}
+  </div>`;
+}
+
+function filtered() {
+  const q = state.search.trim().toLowerCase();
+  return state.clips.filter((c) => c.game !== 'Frag movie')
+    .filter((c) => !state.game || c.game === state.game)
+    .filter((c) => state.filter === 'Tous' || kindOf(c) === state.filter)
+    .filter((c) => !q || [c.title, c.game, c.map, c.weapon, c.tag].join(' ').toLowerCase().includes(q));
+}
+
+function viewLibrary() {
+  const hotkey = state.settings?.hotkey || 'F8';
+  const kinds = ['Tous', ...new Set(state.clips.filter((c) => c.game !== 'Frag movie').map(kindOf))];
+  const list = filtered();
+  const latest = state.clips.find((c) => c.game !== 'Frag movie');
+
+  let hero = '';
+  if (latest && !state.search && !state.game && state.filter === 'Tous') {
+    const same = latest.matchId ? state.clips.filter((c) => c.matchId === latest.matchId).length : 0;
+    hero = `<section class="hero" aria-labelledby="heroTitle">
+      <div style="position:relative">${thumbHtml(latest, true)}
+        <button class="play" data-open="${esc(latest.file)}" aria-label="Lire ${esc(latest.title)}"><svg viewBox="0 0 24 24"><path d="M7 4l14 8-14 8z"/></svg></button></div>
+      <div class="hero-copy">
+        <span class="eyebrow">Ton dernier clip, ${esc(fmtWhen(latest.createdAt).toLowerCase())}</span>
+        <h1 id="heroTitle">${esc(latest.title)}</h1>
+        <p>${esc([latest.game, latest.map && `sur ${latest.map}`, latest.weapon && `à ${latest.weapon}`].filter(Boolean).join(' '))}.${same > 1 ? ` ${same} clips viennent de ce match.` : ''}</p>
+        <div class="actions">
+          <button class="btn light" data-open="${esc(latest.file)}">Ouvrir le clip</button>
+          <button class="btn" data-discord="${esc(latest.file)}">Envoyer sur Discord</button>
+        </div>
+      </div>
+    </section>`;
+  }
+
+  const grid = list.length
+    ? `<div class="grid">${list.map((c) => `<button class="card" data-open="${esc(c.file)}">
+        ${thumbHtml(c)}
+        <span style="display:flex;flex-direction:column;gap:3px"><span class="card-title">${esc(c.title)}</span>
+        <span class="card-meta">${esc([fmtWhen(c.createdAt), c.map].filter(Boolean).join(', '))}</span></span>
+      </button>`).join('')}</div>`
+    : state.clips.length
+      ? '<div class="empty"><h2>Aucun clip ne correspond</h2><p>Change de filtre ou efface ta recherche.</p></div>'
+      : `<div class="empty"><h2>Aucun clip pour l'instant</h2>
+          <p>Lance un jeu : l'enregistrement démarre tout seul et garde en permanence les ${state.settings?.bufferSeconds || 30} dernières secondes. Quand il se passe un truc, appuie sur <span class="kbd">${esc(hotkey)}</span> ou dis « clip ça ».</p>
+          <p>Pour CS2, Fragbox peut aussi récupérer tes matchs et filmer tes meilleurs moments tout seul.</p>
+          <div class="actions"><button class="btn primary" data-go="matches">Configurer CS2</button><button class="btn" data-go="settings">Régler l'enregistrement</button></div></div>`;
+
+  main.innerHTML = `<div class="page">
+    <div class="toolbar">
+      <label class="sr" for="search">Rechercher un clip</label>
+      <input id="search" class="search" type="search" placeholder="Rechercher une carte, une arme, un jeu" value="${esc(state.search)}">
+      <div class="actions spacer">
+        <button class="btn" id="importDemo">Importer une démo</button>
+        <button class="btn primary" data-go="movies">Créer un frag movie</button>
+      </div>
+    </div>
+    ${hero}
+    <section aria-labelledby="allTitle" style="display:flex;flex-direction:column;gap:18px">
+      <div class="toolbar"><h2 id="allTitle" style="font-size:24px;font-weight:600;margin-right:14px">${state.game ? esc(state.game) : 'Tous les clips'}</h2>
+        ${kinds.map((k) => `<button class="chip" data-filter="${esc(k)}" aria-pressed="${state.filter === k}">${esc(k)}</button>`).join('')}
+        <button class="btn small ghost spacer" id="openFolder">Ouvrir le dossier</button>
+      </div>
+      ${grid}
+    </section>
+  </div>`;
+
+  const s = $('#search');
+  s.oninput = () => { state.search = s.value; const pos = s.selectionStart; viewLibrary(); const n = $('#search'); n.focus(); n.setSelectionRange(pos, pos); };
+  $$('[data-filter]').forEach((b) => b.onclick = () => { state.filter = b.dataset.filter; viewLibrary(); });
+  $('#importDemo').onclick = importDemo;
+  $('#openFolder').onclick = () => api.call('lib:openFolder');
+  bindCommon();
+}
+
+function bindCommon() {
+  $$('[data-open]').forEach((b) => b.onclick = () => openClip(b.dataset.open));
+  $$('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go));
+  $$('[data-discord]').forEach((b) => b.onclick = () => sendDiscord(b.dataset.discord, b));
+}
+
+async function sendDiscord(file, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Envoi…'; }
+  await act(() => api.call('share:discord', file), 'Clip envoyé sur Discord.');
+  if (btn) { btn.disabled = false; btn.textContent = 'Envoyer sur Discord'; }
+}
+
+async function importDemo() {
+  const m = await act(() => api.call('cs2:importDemo'));
+  if (m) { toast(`${m.map} : ${m.highlights.length} moments forts trouvés.`, 'ok'); await loadMatches(); go('matches'); }
+}
+
+// ---------- Lecteur de clip ----------
+
+function openClip(file) {
+  const c = state.clips.find((x) => x.file === file);
+  if (!c) return;
+  go('clip', { current: { ...c, start: 0, end: c.duration || 0, slow: false, vertical: false, text: '', volumes: null, tracks: null } });
+}
+
+async function viewClip() {
+  const c = state.current;
+  if (!c) return go('library');
+  const others = state.clips.filter((x) => x.file !== c.file && (c.matchId ? x.matchId === c.matchId : x.game === c.game)).slice(0, 4);
+  const inQueue = state.queue.includes(c.file);
+  main.innerHTML = `<div class="page">
+    <div class="toolbar">
+      <button class="btn small ghost" id="back"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Bibliothèque</button>
+      <span class="sub">${esc([c.game, c.map, fmtWhen(c.createdAt)].filter(Boolean).join(', '))}</span>
+    </div>
+    <div class="player-layout">
+      <div class="player-col">
+        <video id="video" src="${fileUrl(c.file)}" controls preload="metadata"></video>
+        <div>
+          <div class="timeline" id="tl" role="group" aria-label="Sélection du passage à garder">
+            <div class="sel" id="sel"></div>
+            ${(c.killOffsets || []).map((k) => `<div class="k" data-k="${k}"></div>`).join('')}
+            <div class="head" id="head"></div>
+            <button class="handle" id="hIn" aria-label="Début du passage"></button>
+            <button class="handle" id="hOut" aria-label="Fin du passage"></button>
+          </div>
+          <div class="tl-legend" style="margin-top:8px"><span id="tIn">0:00</span><span>${c.killOffsets?.length ? `Les traits jaunes marquent tes ${c.killOffsets.length} kills` : 'Fais glisser les poignées pour garder un passage'}</span><span id="tOut">${fmtDur(c.duration)}</span></div>
+        </div>
+        <div class="actions">
+          <button class="btn ${c.slow ? 'on' : ''}" id="tSlow" aria-pressed="${c.slow}">Ralenti</button>
+          <button class="btn ${c.vertical ? 'on' : ''}" id="tVert" aria-pressed="${c.vertical}">Format vertical</button>
+          <label class="sr" for="tText">Texte à afficher</label>
+          <input id="tText" class="text" type="text" placeholder="Ajouter un texte" value="${esc(c.text)}" style="flex:1 1 200px">
+          <button class="btn primary" id="export">Exporter le montage</button>
+        </div>
+        <div class="progress" id="exportBar" hidden><div></div></div>
+      </div>
+      <aside class="aside">
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <label class="sr" for="title">Titre du clip</label>
+          <input id="title" class="title-input" value="${esc(c.title)}">
+          <span class="sub">${esc([c.kills && `${c.kills} kills`, c.weapon && `à ${c.weapon}`, c.duration && `${fmtDur(c.duration)}`].filter(Boolean).join(', ') || (c.source === 'voix' ? 'Clippé à la voix' : 'Clippé à la touche'))}</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <button class="btn primary" data-discord="${esc(c.file)}">Envoyer sur Discord</button>
+          <div class="two">
+            <button class="btn" id="link">Copier le lien</button>
+            <button class="btn" id="queue">${inQueue ? 'Retirer du montage' : 'Ajouter au montage'}</button>
+            <button class="btn" id="drive">Copier sur Drive</button>
+            <button class="btn" id="reveal">Voir le fichier</button>
+          </div>
+        </div>
+        <div class="box" id="soundBox"><h2>Son</h2><span class="sub">Lecture des pistes…</span></div>
+        ${others.length ? `<div style="display:flex;flex-direction:column;gap:12px"><h2 style="font-family:var(--body);font-size:15px">${c.matchId ? 'Dans le même match' : `Autres clips ${esc(c.game)}`}</h2>
+          ${others.map((o) => `<button class="mini" data-open="${esc(o.file)}">${thumbHtml(o)}<span style="display:flex;flex-direction:column;gap:2px"><span style="font-weight:600">${esc(o.title)}</span><span class="card-meta">${esc(fmtWhen(o.createdAt))}</span></span></button>`).join('')}</div>` : ''}
+        <button class="btn danger" id="del">Supprimer le clip</button>
+      </aside>
+    </div>
+  </div>`;
+
+  bindCommon();
+  $('#back').onclick = () => go('library');
+  const video = $('#video');
+  video.onloadedmetadata = () => {
+    if (Number.isFinite(video.duration) && video.duration > 0) {
+      if (!c.end || c.end > video.duration || c.end === c.duration) c.end = video.duration;
+      c.duration = video.duration;
+    }
+    drawTimeline();
+  };
+  video.ontimeupdate = () => {
+    drawHead();
+    if (c.end && video.currentTime > c.end && !video.paused) { video.pause(); video.currentTime = c.start; }
+  };
+
+  const tl = $('#tl');
+  const pos = (x) => { const r = tl.getBoundingClientRect(); return Math.max(0, Math.min(1, (x - r.left) / r.width)) * (c.duration || 1); };
+  tl.onclick = (e) => { if (e.target.classList.contains('handle')) return; video.currentTime = pos(e.clientX); };
+  const drag = (which) => (e) => {
+    e.preventDefault();
+    const move = (ev) => {
+      const t = pos(ev.clientX);
+      if (which === 'in') c.start = Math.min(t, c.end - 0.5); else c.end = Math.max(t, c.start + 0.5);
+      video.currentTime = which === 'in' ? c.start : c.end;
+      drawTimeline();
+    };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  $('#hIn').onpointerdown = drag('in');
+  $('#hOut').onpointerdown = drag('out');
+  const nudge = (which) => (e) => {
+    const step = e.shiftKey ? 1 : 0.1;
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const d = e.key === 'ArrowLeft' ? -step : step;
+    if (which === 'in') c.start = Math.max(0, Math.min(c.start + d, c.end - 0.5)); else c.end = Math.min(c.duration, Math.max(c.end + d, c.start + 0.5));
+    drawTimeline();
+  };
+  $('#hIn').onkeydown = nudge('in');
+  $('#hOut').onkeydown = nudge('out');
+
+  $('#tSlow').onclick = () => { c.slow = !c.slow; viewClip(); };
+  $('#tVert').onclick = () => { c.vertical = !c.vertical; viewClip(); };
+  $('#tText').oninput = (e) => { c.text = e.target.value; };
+  $('#title').onchange = async (e) => {
+    const t = e.target.value.trim(); if (!t) return;
+    await act(() => api.call('lib:rename', c.file, t));
+    c.title = t; const it = state.clips.find((x) => x.file === c.file); if (it) it.title = t;
+  };
+  $('#export').onclick = async () => {
+    const bar = $('#exportBar'); bar.hidden = false; $('#export').disabled = true;
+    const out = await act(() => api.call('edit:export', {
+      file: c.file, start: c.start, end: c.end < c.duration - 0.05 ? c.end : undefined,
+      vertical: c.vertical, slow: c.slow, text: c.text, volumes: c.volumes || []
+    }), 'Montage exporté dans ta bibliothèque.');
+    bar.hidden = true; $('#export').disabled = false;
+    if (out) { await loadClips(); openClip(out); }
+  };
+  $('#link').onclick = () => act(() => api.call('share:r2', c.file), 'Lien copié : tu peux le coller où tu veux.');
+  $('#drive').onclick = () => act(() => api.call('share:drive', c.file), 'Clip copié dans ton dossier Google Drive.');
+  $('#reveal').onclick = () => api.call('lib:reveal', c.file);
+  $('#queue').onclick = () => {
+    state.queue = state.queue.includes(c.file) ? state.queue.filter((f) => f !== c.file) : [...state.queue, c.file];
+    saveQueue(); viewClip();
+  };
+  $('#del').onclick = async () => {
+    if (!(await confirmBox('Supprimer ce clip ?', 'Le fichier vidéo sera supprimé de ton PC.', 'Supprimer'))) return;
+    await act(() => api.call('lib:remove', c.file), 'Clip supprimé.');
+    state.queue = state.queue.filter((f) => f !== c.file); saveQueue();
+    await loadClips(); go('library');
+  };
+
+  // Pistes audio : jeu, micro… réglables avant export.
+  const tracks = c.tracks ?? await api.call('lib:tracks', c.file).catch(() => 0);
+  c.tracks = tracks;
+  const names = tracks === 2 ? ['Jeu', 'Ton micro'] : tracks === 1 ? ['Son'] : Array.from({ length: tracks }, (_, i) => `Piste ${i + 1}`);
+  if (!c.volumes) c.volumes = names.map(() => 1);
+  const box = $('#soundBox');
+  if (box) {
+    box.innerHTML = tracks
+      ? `<h2>Son</h2>${names.map((n, i) => `<label class="row"><span>${n}</span><input type="range" min="0" max="2" step="0.05" value="${c.volumes[i]}" data-vol="${i}"><span>${Math.round(c.volumes[i] * 100)}%</span></label>`).join('')}<span class="sub">Appliqué quand tu exportes le montage.</span>`
+      : '<h2>Son</h2><span class="sub">Ce clip n\'a pas de son. Choisis le son du jeu et ton micro dans les réglages.</span>';
+    $$('[data-vol]', box).forEach((r) => r.oninput = () => { c.volumes[+r.dataset.vol] = +r.value; r.nextElementSibling.textContent = `${Math.round(r.value * 100)}%`; });
+  }
+}
+
+function drawTimeline() {
+  const c = state.current; if (!c || !c.duration) return;
+  const pct = (t) => `${(t / c.duration) * 100}%`;
+  $('#sel').style.left = pct(c.start); $('#sel').style.width = pct(c.end - c.start);
+  $('#hIn').style.left = pct(c.start); $('#hOut').style.left = pct(c.end);
+  $$('#tl .k').forEach((k) => { k.style.left = pct(+k.dataset.k); });
+  $('#tIn').textContent = fmtDur(c.start); $('#tOut').textContent = fmtDur(c.end);
+  drawHead();
+}
+function drawHead() {
+  const c = state.current; const v = $('#video'); const h = $('#head');
+  if (c && v && h && c.duration) h.style.left = `${(v.currentTime / c.duration) * 100}%`;
+}
+
+// ---------- Matchs CS2 ----------
+
+async function viewMatches() {
+  const s = state.settings || {};
+  const st = s.steam || {};
+  const ready = st.apiKey && st.steamId64 && st.authCode && st.lastShareCode;
+  const botOk = !!st.botRefreshToken;
+
+  const setup = `<section class="section" aria-labelledby="setupTitle">
+    <h2 id="setupTitle">${ready && botOk ? 'Connexion à Steam' : 'Relier ton compte Steam'}</h2>
+    <p>Fragbox récupère tes matchs Premier, Compétitif et Wingman, télécharge les démos, repère tes kills, puis peut rejouer la démo dans CS2 pour filmer tes moments forts.</p>
+    ${ready && botOk ? '' : `<ol class="steps">
+      <li>Crée ta clé API Steam sur <a href="#" data-ext="https://steamcommunity.com/dev/apikey">steamcommunity.com/dev/apikey</a>.</li>
+      <li>Génère ton code d'authentification de matchs sur <a href="#" data-ext="https://help.steampowered.com/fr/wizard/HelpWithGameIssue/?appid=730&issueid=128">l'aide Steam</a>.</li>
+      <li>Dans CS2, onglet Regarder, Tes matchs : copie le code de partage du match le plus récent.</li>
+      <li>Connecte un compte Steam secondaire (gratuit) qui servira de bot. Évite ton compte principal : il serait déconnecté de CS2.</li>
+    </ol>`}
+    <div class="fields">
+      <label class="field">Clé API Steam<input type="password" id="sApi" value="${esc(st.apiKey)}" autocomplete="off"></label>
+      <label class="field">Ton SteamID64<input type="text" id="sId" value="${esc(st.steamId64)}" placeholder="7656119…"><small>Visible sur ton profil via steamid.io.</small></label>
+      <label class="field">Code d'authentification<input type="password" id="sAuth" value="${esc(st.authCode)}" placeholder="XXXX-XXXXX-XXXX" autocomplete="off"></label>
+      <label class="field">Dernier code de partage connu<input type="text" id="sCode" value="${esc(st.lastShareCode)}" placeholder="CSGO-xxxxx-xxxxx-xxxxx-xxxxx-xxxxx"></label>
+    </div>
+    <div class="actions"><button class="btn" id="saveSteam">Enregistrer</button></div>
+    <div class="fields">
+      <label class="field">Compte Steam du bot<input type="text" id="bUser" value="${esc(st.botUser)}" autocomplete="off"></label>
+      <label class="field">Mot de passe du bot<input type="password" id="bPass" autocomplete="off"><small>Utilisé une fois pour se connecter, jamais enregistré.</small></label>
+    </div>
+    <div class="actions"><button class="btn" id="botLogin">${botOk ? 'Reconnecter le bot' : 'Connecter le bot'}</button>${botOk ? '<span class="done">Bot connecté</span>' : ''}</div>
+  </section>`;
+
+  const matches = state.matches.map((m) => `<article class="match" aria-labelledby="m-${esc(m.id)}">
+    <div class="match-head"><h2 id="m-${esc(m.id)}">${esc(m.map)}</h2><span class="sub">${esc(fmtWhen(m.playedAt))}</span></div>
+    <div class="stats">
+      <div class="stat"><b>${m.kills}</b><span>kills</span></div>
+      <div class="stat"><b>${m.headshots}</b><span>à la tête</span></div>
+      <div class="stat"><b>${m.roundsWon}–${m.roundsLost}</b><span>manches</span></div>
+      <div class="stat"><b>${m.highlights.length}</b><span>moments forts</span></div>
+    </div>
+    ${m.highlights.length ? `<div class="hl-list">${m.highlights.map((h) => {
+      const done = (m.recorded || []).some((r) => r.id === h.id);
+      return `<label class="hl"><input type="checkbox" data-hl="${esc(m.id)}|${esc(h.id)}" ${done ? '' : 'checked'}>
+        <span class="pill${h.tag === 'Ace' ? ' ace' : ''}">${esc(h.tag)}</span>
+        <span>Manche ${h.round}, ${esc(h.weapon)}, ${h.seconds} s</span>
+        ${done ? '<span class="done">Filmé</span>' : '<span></span>'}</label>`;
+    }).join('')}</div>
+    <div class="actions"><button class="btn primary" data-record="${esc(m.id)}" ${m.demoPath ? '' : 'disabled'}>Filmer la sélection dans CS2</button>
+      <span class="sub" style="align-self:center">${m.demoPath ? 'CS2 s\'ouvre et rejoue la démo. Ne touche à rien pendant le tournage.' : 'La démo a été supprimée.'}</span></div>`
+    : '<p class="sub" style="margin:0">Pas de multi-kill ni de clutch dans ce match.</p>'}
+  </article>`).join('');
+
+  main.innerHTML = `<div class="page">
+    <div class="page-head"><h1>Matchs CS2</h1>
+      <button class="btn" id="importDemo">Importer une démo</button>
+      <button class="btn primary" id="sync" ${ready && botOk ? '' : 'disabled'}>Chercher mes nouveaux matchs</button>
+    </div>
+    <div class="log" id="log">${state.log.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
+    ${matches || '<div class="empty"><h2>Aucun match pour l\'instant</h2><p>Relie ton compte Steam ci-dessous, ou importe un fichier .dem déjà téléchargé.</p></div>'}
+    <div class="form">${setup}</div>
+  </div>`;
+
+  bindCommon();
+  $$('[data-ext]').forEach((a) => a.onclick = (e) => { e.preventDefault(); api.call('app:openExternal', a.dataset.ext); });
+  $('#importDemo').onclick = importDemo;
+  $('#saveSteam').onclick = async () => {
+    await saveSettings({ steam: { apiKey: $('#sApi').value.trim(), steamId64: $('#sId').value.trim(), authCode: $('#sAuth').value.trim(), lastShareCode: $('#sCode').value.trim() } }, 'Infos Steam enregistrées.');
+    viewMatches();
+  };
+  $('#botLogin').onclick = async () => {
+    const user = $('#bUser').value.trim(); const password = $('#bPass').value;
+    if (!user || !password) return toast('Indique le compte et le mot de passe du bot.', 'err');
+    $('#botLogin').disabled = true; $('#botLogin').textContent = 'Connexion…';
+    const ok = await act(() => api.call('cs2:botLogin', { user, password }), 'Bot connecté à CS2.');
+    state.settings = await api.call('settings:get');
+    if (ok) viewMatches(); else { $('#botLogin').disabled = false; $('#botLogin').textContent = 'Connecter le bot'; }
+  };
+  $('#sync').onclick = async () => {
+    $('#sync').disabled = true; $('#sync').textContent = 'Recherche…';
+    await act(() => api.call('cs2:sync'), (r) => (r.length ? `${r.length} match(s) ajouté(s).` : 'Tout est à jour.'));
+    await loadMatches(); viewMatches();
+  };
+  $$('[data-record]').forEach((b) => b.onclick = async () => {
+    const id = b.dataset.record;
+    const ids = $$(`[data-hl^="${CSS.escape(id)}|"]`).filter((x) => x.checked).map((x) => x.dataset.hl.split('|')[1]);
+    if (!ids.length) return toast('Coche au moins un moment fort.', 'err');
+    b.disabled = true; b.textContent = 'Tournage en cours…';
+    await act(() => api.call('cs2:record', id, ids), 'Tournage terminé : tes clips sont dans la bibliothèque.');
+    await loadMatches(); await loadClips(); viewMatches();
+  });
+}
+
+// ---------- Frag movies ----------
+
+async function viewMovies() {
+  const items = state.queue.map((f) => state.clips.find((c) => c.file === f)).filter(Boolean);
+  if (items.length !== state.queue.length) { state.queue = items.map((i) => i.file); saveQueue(); }
+  const total = items.reduce((s, c) => s + (c.duration || 0), 0);
+  const suggestions = state.clips.filter((c) => c.game !== 'Frag movie' && !state.queue.includes(c.file)).slice(0, 8);
+
+  main.innerHTML = `<div class="page">
+    <div class="page-head"><h1>Frag movies</h1></div>
+    <div class="player-layout">
+      <div class="player-col">
+        <h2 style="font-size:20px;font-weight:600">Ton montage${items.length ? `, ${items.length} clips, ${fmtDur(total)}` : ''}</h2>
+        ${items.length ? `<div class="queue">${items.map((c, i) => `<div class="q-item">
+          <span class="n">${i + 1}</span>${thumbHtml(c)}
+          <span style="display:flex;flex-direction:column;gap:2px;min-width:0"><span style="font-weight:600">${esc(c.title)}</span><span class="card-meta">${esc([c.game, c.map].filter(Boolean).join(', '))}</span></span>
+          <span style="display:flex;gap:6px">
+            <button class="icon-btn" data-up="${i}" aria-label="Monter"${i === 0 ? ' disabled' : ''}><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+            <button class="icon-btn" data-down="${i}" aria-label="Descendre"${i === items.length - 1 ? ' disabled' : ''}><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+            <button class="icon-btn" data-rm="${i}" aria-label="Retirer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+          </span></div>`).join('')}</div>`
+        : '<div class="empty"><h2>Ton montage est vide</h2><p>Ajoute des clips depuis leur page avec « Ajouter au montage », ou pioche dans tes derniers clips ci-dessous.</p></div>'}
+        ${suggestions.length ? `<h2 style="font-size:17px;font-weight:600;margin-top:8px">Derniers clips</h2>
+          <div class="grid">${suggestions.map((c) => `<button class="card" data-add="${esc(c.file)}">${thumbHtml(c)}<span class="card-title">${esc(c.title)}</span><span class="card-meta">Ajouter au montage</span></button>`).join('')}</div>` : ''}
+      </div>
+      <aside class="aside">
+        <div class="box">
+          <h2>Réglages du montage</h2>
+          <label class="field">Titre<input type="text" id="mTitle" value="${esc(localStorage.getItem('mTitle') || 'Mes meilleurs frags')}"></label>
+          <div class="field">Musique
+            <div style="display:flex;gap:8px;align-items:center"><button class="btn small" id="mMusic">Choisir un fichier</button><span class="sub" id="mMusicName" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc((state.music || '').split(/[\\/]/).pop() || 'Aucune')}</span></div>
+            <small>Utilise une musique libre de droits si tu publies la vidéo.</small></div>
+          <label class="row"><span>Musique</span><input type="range" id="mMv" min="0" max="1.5" step="0.05" value="0.6"><span></span></label>
+          <label class="row"><span>Son du jeu</span><input type="range" id="mGv" min="0" max="1.5" step="0.05" value="0.8"><span></span></label>
+          <label class="check"><input type="checkbox" id="mVert"> Format vertical (TikTok, Shorts)</label>
+          <button class="btn primary" id="mMake" ${items.length ? '' : 'disabled'}>Créer le frag movie</button>
+          <div class="progress" id="mBar" hidden><div></div></div>
+        </div>
+        ${state.movies.length ? `<div style="display:flex;flex-direction:column;gap:12px"><h2 style="font-family:var(--body);font-size:15px">Tes frag movies</h2>
+          ${state.movies.map((m) => `<button class="mini" data-movie="${esc(m.file)}"><div class="thumb"><img src="${fileUrl(m.thumb)}" alt=""></div><span style="display:flex;flex-direction:column;gap:2px"><span style="font-weight:600">${esc(m.title)}</span><span class="card-meta">${esc(fmtWhen(m.createdAt))}${m.duration ? `, ${fmtDur(m.duration)}` : ''}</span></span></button>`).join('')}</div>` : ''}
+      </aside>
+    </div>
+  </div>`;
+
+  bindCommon();
+  const move = (i, d) => { const q = state.queue; [q[i], q[i + d]] = [q[i + d], q[i]]; saveQueue(); viewMovies(); };
+  $$('[data-up]').forEach((b) => b.onclick = () => move(+b.dataset.up, -1));
+  $$('[data-down]').forEach((b) => b.onclick = () => move(+b.dataset.down, 1));
+  $$('[data-rm]').forEach((b) => b.onclick = () => { state.queue.splice(+b.dataset.rm, 1); saveQueue(); viewMovies(); });
+  $$('[data-add]').forEach((b) => b.onclick = () => { state.queue.push(b.dataset.add); saveQueue(); viewMovies(); });
+  $$('[data-movie]').forEach((b) => b.onclick = () => api.call('lib:reveal', b.dataset.movie));
+  $('#mTitle').oninput = (e) => { try { localStorage.setItem('mTitle', e.target.value); } catch { /* rien */ } };
+  $$('.aside input[type=range]').forEach((r) => { const out = r.nextElementSibling; const f = () => { out.textContent = `${Math.round(r.value * 100)}%`; }; r.oninput = f; f(); });
+  $('#mMusic').onclick = async () => {
+    const f = await act(() => api.call('pickFile', [{ name: 'Musique', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'flac'] }]));
+    if (f) { state.music = f; $('#mMusicName').textContent = f.split(/[\\/]/).pop(); }
+  };
+  $('#mMake').onclick = async () => {
+    $('#mMake').disabled = true; $('#mBar').hidden = false;
+    const out = await act(() => api.call('movie:make', {
+      files: state.queue, title: $('#mTitle').value.trim(), music: state.music || '',
+      musicVolume: +$('#mMv').value, gameVolume: +$('#mGv').value, vertical: $('#mVert').checked
+    }), 'Frag movie terminé.');
+    if (out) { state.movies = await api.call('movie:list'); api.call('lib:reveal', out); }
+    viewMovies();
+  };
+}
+
+// ---------- Réglages ----------
+
+async function viewSettings() {
+  const s = state.settings;
+  const devices = state.devices || [];
+  const encoders = state.encoders || ['auto'];
+  const opt = (v, label, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? 'selected' : ''}>${esc(label)}</option>`;
+  const encName = { auto: 'Automatique', h264_nvenc: 'NVIDIA (NVENC)', h264_amf: 'AMD (AMF)', h264_qsv: 'Intel (Quick Sync)', libx264: 'Processeur (x264)' };
+
+  main.innerHTML = `<div class="page"><div class="page-head"><h1>Réglages</h1></div>
+  <form class="form" id="form">
+    <section class="section"><h2>Enregistrement</h2>
+      <p>Fragbox garde en permanence les dernières secondes de ton écran. Rien n'est écrit sur ton disque tant que tu ne clippes pas.</p>
+      <div class="fields">
+        <label class="field">Touche pour clipper<input type="text" id="hotkey" value="${esc(s.hotkey)}" readonly><small>Clique, puis appuie sur la touche voulue.</small></label>
+        <label class="field">Durée gardée<select id="bufferSeconds">${[15, 20, 30, 45, 60, 90].map((n) => opt(n, `${n} secondes`, s.bufferSeconds)).join('')}</select></label>
+        <label class="field">Images par seconde<select id="fps">${[30, 60, 120, 144].map((n) => opt(n, `${n} i/s`, s.fps)).join('')}</select></label>
+        <label class="field">Résolution<select id="outputHeight">${[[0, 'Celle de ton écran'], [1440, '1440p'], [1080, '1080p'], [720, '720p']].map(([v, l]) => opt(v, l, s.outputHeight)).join('')}</select></label>
+        <label class="field">Qualité<select id="bitrateMbps">${[[10, 'Légère, 10 Mb/s'], [20, 'Bonne, 20 Mb/s'], [35, 'Très bonne, 35 Mb/s'], [50, 'Maximale, 50 Mb/s']].map(([v, l]) => opt(v, l, s.bitrateMbps)).join('')}</select></label>
+        <label class="field">Encodeur<select id="encoder">${opt('auto', encName.auto, s.encoder)}${encoders.filter((e) => e !== 'auto').map((e) => opt(e, encName[e] || e, s.encoder)).join('')}</select><small>Ta carte graphique encode la vidéo sans ralentir ton jeu.</small></label>
+        <label class="field">Capture<select id="captureMethod">${opt('ddagrab', 'Rapide (Windows 10 et 11)', s.captureMethod)}${opt('gdigrab', 'Compatible', s.captureMethod)}</select></label>
+        <label class="field">Écran<select id="monitorIndex">${[0, 1, 2].map((n) => opt(n, n === 0 ? 'Écran principal' : `Écran ${n + 1}`, s.monitorIndex)).join('')}</select></label>
+        <label class="field">Son du jeu<select id="gameAudioDevice">${opt('', 'Aucun', s.gameAudioDevice)}${devices.map((d) => opt(d, d, s.gameAudioDevice)).join('')}</select><small>Choisis « Mixage stéréo » (à activer dans le son de Windows) ou un câble audio virtuel.</small></label>
+        <label class="field">Ton micro<select id="micDevice">${opt('', 'Aucun', s.micDevice)}${devices.map((d) => opt(d, d, s.micDevice)).join('')}</select><small>Enregistré sur une piste à part, réglable au montage.</small></label>
+      </div>
+      <label class="check"><input type="checkbox" id="recordOnlyInGame" ${s.recordOnlyInGame ? 'checked' : ''}> Enregistrer seulement quand un jeu est lancé</label>
+      <label class="check"><input type="checkbox" id="clipSound" ${s.clipSound ? 'checked' : ''}> Jouer un son quand un clip est enregistré</label>
+      <span class="sub">Encodeur utilisé : ${esc(encName[state.rec.encoder] || state.rec.encoder || 'pas encore choisi')}</span>
+    </section>
+    <section class="section"><h2>Commande vocale</h2>
+      <p>Dis « clip ça » pour enregistrer sans lâcher ta souris. La reconnaissance tourne sur ton PC : ta voix n'est jamais envoyée sur internet. Le modèle français (environ 40 Mo) se télécharge à la première activation.</p>
+      <label class="check"><input type="checkbox" id="voiceEnabled" ${s.voiceEnabled ? 'checked' : ''}> Activer la commande vocale</label>
+      <div class="progress" id="voiceBar" hidden><div></div></div>
+    </section>
+    <section class="section"><h2>Dossiers</h2>
+      <div class="fields"><div class="field">Dossier des clips<input type="text" value="${esc(s.clipsDir)}" readonly><button class="btn small" type="button" data-pick="clipsDir" style="align-self:flex-start">Changer</button></div></div>
+    </section>
+    <section class="section"><h2>CS2</h2>
+      <div class="fields">
+        <div class="field">Dossier de CS2<input type="text" value="${esc(s.cs2Path || 'Détection automatique')}" readonly><button class="btn small" type="button" data-pick="cs2Path" style="align-self:flex-start">Choisir</button></div>
+      </div>
+      <label class="check"><input type="checkbox" id="keepDemos" ${s.keepDemos ? 'checked' : ''}> Garder les démos après le tournage (environ 100 Mo par match)</label>
+      <button class="btn small" type="button" data-go="matches" style="align-self:flex-start">Relier le compte Steam</button>
+    </section>
+    <section class="section"><h2>Partage</h2>
+      <div class="fields">
+        <label class="field">Webhook Discord<input type="password" id="discordWebhook" value="${esc(s.discordWebhook)}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off"><small>Paramètres du salon, Intégrations, Webhooks. Les clips de plus de 10 Mo sont réduits automatiquement.</small></label>
+        <div class="field">Dossier Google Drive<input type="text" value="${esc(s.driveDir || 'Aucun')}" readonly><button class="btn small" type="button" data-pick="driveDir" style="align-self:flex-start">Choisir</button><small>Le dossier de Google Drive pour ordinateur (15 Go gratuits).</small></div>
+      </div>
+      <h3 style="font-family:var(--body);font-size:15px">Cloudflare R2, pour un lien public</h3>
+      <div class="fields">
+        <label class="field">ID du compte<input type="text" id="r2accountId" value="${esc(s.r2.accountId)}" autocomplete="off"></label>
+        <label class="field">Bucket<input type="text" id="r2bucket" value="${esc(s.r2.bucket)}"></label>
+        <label class="field">Clé d'accès<input type="text" id="r2accessKeyId" value="${esc(s.r2.accessKeyId)}" autocomplete="off"></label>
+        <label class="field">Clé secrète<input type="password" id="r2secretAccessKey" value="${esc(s.r2.secretAccessKey)}" autocomplete="off"></label>
+        <label class="field">Adresse publique du bucket<input type="text" id="r2publicBaseUrl" value="${esc(s.r2.publicBaseUrl)}" placeholder="https://pub-xxxx.r2.dev"></label>
+      </div>
+    </section>
+    <div class="actions"><button class="btn primary" type="button" id="saveAll">Enregistrer les réglages</button></div>
+  </form></div>`;
+
+  bindCommon();
+  const hk = $('#hotkey');
+  hk.onkeydown = (e) => {
+    e.preventDefault();
+    if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+    const mods = [e.ctrlKey && 'CommandOrControl', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean);
+    let key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+    if (key === ' ') key = 'Space';
+    hk.value = [...mods, key].join('+');
+  };
+  $$('[data-pick]').forEach((b) => b.onclick = async () => {
+    const v = await act(() => api.call('settings:pickFolder', b.dataset.pick));
+    if (v) { state.settings = await api.call('settings:get'); viewSettings(); }
+  });
+  $('#voiceEnabled').onchange = async (e) => {
+    await saveSettings({ voiceEnabled: e.target.checked });
+    if (e.target.checked) initVoice(); else stopVoice(setVoiceUi);
+  };
+  $('#saveAll').onclick = async () => {
+    const num = (id) => +$(`#${id}`).value;
+    await saveSettings({
+      hotkey: hk.value, bufferSeconds: num('bufferSeconds'), fps: num('fps'), outputHeight: num('outputHeight'), bitrateMbps: num('bitrateMbps'),
+      encoder: $('#encoder').value, captureMethod: $('#captureMethod').value, monitorIndex: num('monitorIndex'),
+      gameAudioDevice: $('#gameAudioDevice').value, micDevice: $('#micDevice').value,
+      recordOnlyInGame: $('#recordOnlyInGame').checked, clipSound: $('#clipSound').checked, keepDemos: $('#keepDemos').checked,
+      discordWebhook: $('#discordWebhook').value.trim(),
+      r2: { accountId: $('#r2accountId').value.trim(), bucket: $('#r2bucket').value.trim(), accessKeyId: $('#r2accessKeyId').value.trim(), secretAccessKey: $('#r2secretAccessKey').value, publicBaseUrl: $('#r2publicBaseUrl').value.trim() }
+    }, 'Réglages enregistrés.');
+  };
+
+  if (!state.devices) {
+    state.devices = await api.call('audio:devices').catch(() => []);
+    state.encoders = await api.call('rec:encoders').catch(() => ['libx264']);
+    if (state.view === 'settings') viewSettings();
+  }
+}
+
+async function saveSettings(patch, msg) {
+  const s = await act(() => api.call('settings:set', patch), msg);
+  if (s) state.settings = s;
+  return s;
+}
+
+// ---------- Boîtes de dialogue ----------
+
+function confirmBox(title, text, okLabel) {
+  const d = $('#dialog');
+  d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2><p>${esc(text)}</p><div class="actions"><button class="btn danger" value="ok">${esc(okLabel)}</button><button class="btn" value="cancel">Annuler</button></div></form>`;
+  d.showModal();
+  return new Promise((res) => { d.onclose = () => res(d.returnValue === 'ok'); });
+}
+
+function guardBox({ domain, lastWrong }) {
+  const d = $('#dialog');
+  d.innerHTML = `<form method="dialog"><h2>Code Steam Guard</h2>
+    <p>${lastWrong ? 'Le code précédent était faux. ' : ''}${domain ? `Entre le code envoyé à l'adresse en ${esc(domain)}.` : "Entre le code affiché dans l'appli Steam du compte bot."}</p>
+    <label class="field">Code<input type="text" id="gCode" autocomplete="one-time-code" autofocus></label>
+    <div class="actions"><button class="btn primary" value="ok">Valider</button></div></form>`;
+  d.showModal();
+  d.onclose = () => api.call('cs2:guardReply', $('#gCode')?.value || '');
+}
+
+// ---------- Enregistrement et voix ----------
+
+function setRecUi(s) {
+  state.rec = s;
+  const hotkey = state.settings?.hotkey || 'F8';
+  $('#recDot').classList.toggle('on', !!s.recording);
+  $('#recTitle').textContent = s.recording ? 'Enregistrement en cours' : s.wanted ? 'Démarrage…' : 'Enregistrement arrêté';
+  $('#recSub').textContent = s.recording
+    ? `${s.game ? `${s.game}. ` : ''}Les ${state.settings?.bufferSeconds || 30} dernières secondes sont gardées. Appuie sur ${hotkey} ou dis « clip ça ».`
+    : s.error ? s.error.slice(0, 140) : state.settings?.recordOnlyInGame ? 'Démarre tout seul quand tu lances un jeu.' : 'Arrêté.';
+  $('#recToggle').textContent = s.recording || s.wanted ? 'Arrêter' : 'Démarrer';
+  $('#clipBtn').disabled = !s.recording;
+}
+
+function setVoiceUi(text, mode = '') {
+  $('#voiceText').textContent = text;
+  $('#voiceLine').className = `voice-line ${mode}`;
+}
+
+function beep() {
+  if (!state.settings?.clipSound) return;
+  try {
+    const ctx = new AudioContext();
+    [[880, 0], [1320, 0.09]].forEach(([f, t]) => {
+      const o = ctx.createOscillator(); const g = ctx.createGain();
+      o.frequency.value = f; o.type = 'triangle';
+      g.gain.setValueAtTime(0.0001, ctx.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t + 0.12);
+      o.connect(g).connect(ctx.destination); o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.14);
+    });
+    setTimeout(() => ctx.close(), 600);
+  } catch { /* pas de son */ }
+}
+
+async function initVoice() {
+  setVoiceUi('Préparation de la commande vocale…');
+  try {
+    const url = await api.call('voice:model');
+    await startVoice({
+      url,
+      onState: setVoiceUi,
+      onCommand: () => api.call('rec:clip', 'voix').catch((e) => toast(e.message, 'err'))
+    });
+  } catch (e) {
+    setVoiceUi('Commande vocale indisponible');
+    toast(`Commande vocale : ${e.message}`, 'err');
+  }
+}
+
+// ---------- Données ----------
+
+async function loadClips() { state.clips = await api.call('lib:list'); }
+async function loadMatches() { state.matches = await api.call('cs2:matches'); }
+
+api.on('rec:status', setRecUi);
+api.on('rec:error', (m) => toast(m, 'err'));
+api.on('rec:clipping', () => beep());
+api.on('rec:clip', async (c) => {
+  toast(`Clip enregistré : ${c.title}`, 'ok');
+  await loadClips();
+  if (state.view === 'library') viewLibrary(); else renderGames();
+});
+api.on('lib:item', (it) => {
+  const c = state.clips.find((x) => x.file === it.file);
+  if (c) Object.assign(c, it);
+  if (state.view === 'library' && !document.activeElement?.matches('#search')) viewLibrary();
+});
+api.on('cs2:log', (m) => {
+  state.log = [...state.log, `${new Date().toLocaleTimeString('fr-FR')}  ${m}`].slice(-60);
+  const el = $('#log');
+  if (el) { el.insertAdjacentHTML('beforeend', `<div>${esc(state.log[state.log.length - 1])}</div>`); el.scrollTop = el.scrollHeight; }
+});
+api.on('cs2:matches', (m) => { state.matches = m; });
+api.on('cs2:guard', guardBox);
+api.on('progress', ({ job, p }) => {
+  const bar = { export: '#exportBar', movie: '#mBar', voice: '#voiceBar' }[job];
+  const el = bar && $(`${bar} > div`);
+  if (el) { el.parentElement.hidden = false; el.style.width = `${Math.round(p * 100)}%`; }
+  if (job === 'voice') setVoiceUi(`Téléchargement du modèle vocal, ${Math.round(p * 100)} %`);
+});
+
+$$('.nav-item').forEach((b) => b.onclick = () => go(b.dataset.view, b.dataset.view === 'library' ? { game: null } : {}));
+$('#recToggle').onclick = async () => {
+  const s = state.rec.recording || state.rec.wanted ? await api.call('rec:stop') : await act(() => api.call('rec:start'));
+  if (s) setRecUi(s);
+};
+$('#clipBtn').onclick = () => api.call('rec:clip', 'touche').catch((e) => toast(e.message, 'err'));
+
+(async function boot() {
+  state.settings = await api.call('settings:get');
+  saveQueue();
+  await Promise.all([loadClips(), loadMatches(), api.call('movie:list').then((m) => { state.movies = m; })]);
+  setRecUi(await api.call('rec:status'));
+  go('library');
+  if (state.settings.voiceEnabled) initVoice(); else setVoiceUi('Commande vocale éteinte');
+})();
+
+})();
