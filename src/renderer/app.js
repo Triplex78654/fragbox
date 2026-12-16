@@ -86,7 +86,7 @@ function go(view, extra = {}) {
 }
 
 function render() {
-  const views = { library: viewLibrary, clip: viewClip, matches: viewMatches, movies: viewMovies, settings: viewSettings, replay: viewReplay };
+  const views = { library: viewLibrary, clip: viewClip, matches: viewMatches, movies: viewMovies, settings: viewSettings, replay: viewReplay, stats: viewStats };
   (views[state.view] || viewLibrary)();
   renderGames();
 }
@@ -522,7 +522,8 @@ function matchDetail(m) {
       <div class="kr-feed">${list.map((k) => {
         const c = clipOfTick.get(k.tick);
         const box = choosing ? `<input type="checkbox" data-kill="${esc(m.id)}|${k.tick}" ${sel.has(k.tick) ? 'checked' : ''} aria-label="Garder ce kill">` : '';
-        const inner = `${box}<span class="you">Toi</span><span class="w">${esc(k.weapon)}</span>${k.headshot ? '<span class="hs">HS</span>' : ''}${k.wallbang ? '<span class="tagx">à travers</span>' : ''}${k.noscope ? '<span class="tagx">no-scope</span>' : ''}<span class="victim">${esc(k.victim)}</span>${c ? '<svg viewBox="0 0 24 24" class="pl" aria-hidden="true"><path d="M7 4l14 8-14 8z"/></svg>' : ''}`;
+        const tags = ICONS ? `<span class="icons">${killIcons(k)}</span>` : `<span class="w">${esc(k.weapon)}</span>${k.headshot ? '<span class="hs">HS</span>' : ''}${k.wallbang ? '<span class="tagx">à travers</span>' : ''}${k.noscope ? '<span class="tagx">no-scope</span>' : ''}`;
+        const inner = `${box}<span class="you">Toi</span>${tags}<span class="victim">${esc(k.victim)}</span>${c ? '<svg viewBox="0 0 24 24" class="pl" aria-hidden="true"><path d="M7 4l14 8-14 8z"/></svg>' : ''}`;
         return c && !choosing
           ? `<button class="kf playable" data-play="${esc(m.id)}|${c.i}|${c.offset}" aria-label="Revoir ce kill">${inner}</button>`
           : `<label class="kf">${inner}</label>`;
@@ -538,6 +539,7 @@ function matchDetail(m) {
         <span class="card-title">Manche ${c.round || ''}</span></button>`; }).join('')}</div>` : ''}
     <div class="kr-head"><h3 class="mh">Tes kills, manche par manche</h3>${clips.length ? `<button class="btn small" data-choose="${esc(m.id)}">${choosing ? 'Annuler' : 'Filmer d\'autres kills'}</button>` : ''}</div>
     ${rows ? `<div class="krounds">${rows}</div>` : '<p class="sub">Aucun kill trouvé dans ce match.</p>'}
+    ${scoreboard(m)}
     ${choosing && clips.length ? `<div class="make-bar"><span><b>${sel.size}</b> kill${sel.size > 1 ? 's' : ''} choisi${sel.size > 1 ? 's' : ''}</span><span class="spacer"></span><button class="btn primary" data-record="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'}>Filmer ces kills</button></div>` : ''}
   </div>`;
 }
@@ -569,12 +571,16 @@ async function viewMatches() {
       <label class="field">Dernier code de partage connu<input type="text" id="sCode" value="${esc(st.lastShareCode)}" placeholder="CSGO-xxxxx-xxxxx-xxxxx-xxxxx-xxxxx"></label>
     </div>
     <div class="actions"><button class="btn" id="saveSteam">Enregistrer</button></div>
+    <div class="actions"><button class="btn primary" data-qr="1">${botOk ? 'Changer de compte Steam' : 'Connecter mon compte Steam'}</button>${botOk ? `<span class="done">Compte connecté : ${esc(st.botUser || 'Steam')}${st.botIsMain ? ' (ton compte principal, tes rangs s\'affichent dans Mes stats)' : ''}</span>` : ''}</div>
+    <p class="sub">Tu scannes un QR code avec l'appli Steam de ton téléphone : pas de mot de passe à taper. Avec ton compte principal, Fragbox récupère aussi ton rang Premier et tes rangs compétitifs.</p>
+    <details class="sub-setup"><summary>Se connecter avec un identifiant et un mot de passe</summary>
     <div class="fields">
       <label class="field">Compte Steam qui télécharge les démos<input type="text" id="bUser" value="${esc(st.botUser)}" autocomplete="off"></label>
       <label class="field">Mot de passe de ce compte<input type="password" id="bPass" autocomplete="off"><small>Utilisé une seule fois pour se connecter, jamais enregistré.</small></label>
     </div>
     <label class="check"><input type="checkbox" id="bMain" ${st.botIsMain ? 'checked' : ''}> C'est mon compte principal (les démos se téléchargent seulement quand CS2 est fermé)</label>
-    <div class="actions"><button class="btn" id="botLogin">${botOk ? 'Reconnecter ce compte' : 'Connecter ce compte'}</button>${botOk ? '<span class="done">Compte connecté</span>' : ''}</div>
+    <div class="actions"><button class="btn" id="botLogin">${botOk ? 'Reconnecter ce compte' : 'Connecter ce compte'}</button></div>
+    </details>
   </section>`;
 
   const list = state.matches.map(matchRow).join('');
@@ -583,7 +589,7 @@ async function viewMatches() {
       <button class="btn" id="importDemo">Importer une démo</button>
       ${ready ? '<button class="btn primary" id="sync">Chercher mes nouveaux matchs</button>' : '<button class="btn" id="goSetup">Relier mon compte Steam</button>'}
     </div>
-    ${(st.pendingCodes || []).length && !botOk ? `<div class="notice"><b>${st.pendingCodes.length} match${st.pendingCodes.length > 1 ? 's' : ''} en attente.</b> Steam les a trouvés, mais pour télécharger leurs démos Fragbox doit être connecté à un compte Steam (ton compte ou un compte secondaire), dans « Récupération des matchs » en bas de la page. <button class="btn small" id="goSetup2">Connecter un compte</button></div>` : ''}
+    ${(st.pendingCodes || []).length && !botOk ? `<div class="notice"><b>${st.pendingCodes.length} match${st.pendingCodes.length > 1 ? 's' : ''} en attente.</b> Steam les a trouvés, mais pour télécharger leurs démos Fragbox doit être connecté à un compte Steam (ton compte ou un compte secondaire), dans « Récupération des matchs » en bas de la page. <button class="btn small" data-qr="1">Connecter mon compte Steam</button></div>` : ''}
     <div class="log" id="log">${state.log.slice(-8).map((l) => `<div>${esc(l)}</div>`).join('')}</div>
     ${list ? `<div class="mlist">${list}</div>` : '<div class="empty"><h2>Aucun match pour l\'instant</h2><p>Télécharge un match dans CS2 (onglet Regarder, puis Tes matchs) : il apparaîtra ici tout seul.</p></div>'}
     ${list ? `<details class="setup" id="setupBox"${ready && botOk ? '' : ''}><summary>Récupération des matchs</summary><div class="form">${setup}</div></details>` : `<div class="form" id="setupBox">${setup}</div>`}
@@ -594,6 +600,7 @@ async function viewMatches() {
   $('#importDemo').onclick = importDemo;
   const openSetup = () => { const b = $('#setupBox'); if (b.tagName === 'DETAILS') b.open = true; b.scrollIntoView({ behavior: 'smooth' }); };
   ['#goSetup', '#goSetup2'].forEach((sel) => { const x = $(sel); if (x) x.onclick = openSetup; });
+  $$('[data-qr]').forEach((b) => b.onclick = qrBox);
   $$('[data-open-match]').forEach((b) => b.onclick = () => { const id = b.dataset.openMatch; state.openMatch = state.openMatch === id ? null : id; viewMatches(); });
   $$('[data-kill]').forEach((c) => c.onchange = () => {
     const [id, tick] = c.dataset.kill.split('|');
@@ -676,6 +683,21 @@ async function viewMatches() {
     if (r && r.movie) { state.movies = await api.call('movie:list'); api.call('lib:reveal', r.movie); }
     viewMatches();
   });
+}
+
+
+// Icônes du fil des kills, tirées des fichiers de CS2 (null tant qu'elles ne sont pas chargées).
+let ICONS = null;
+api.call('cs2:icons').then((r) => { ICONS = r; if (state.view === 'matches') viewMatches(); }).catch(() => {});
+const ico = (name, label) => (ICONS?.notice?.[name] ? `<img class="ki" src="${fileUrl(ICONS.notice[name])}" alt="${esc(label)}" title="${esc(label)}">` : '');
+function weaponIco(raw, pretty) {
+  const r = String(raw || '').replace(/^weapon_/, '');
+  const f = ICONS?.weapons?.[r] || (r.startsWith('knife') || r === 'bayonet' ? ICONS?.weapons?.knife : null);
+  return f ? `<img class="kw" src="${fileUrl(f)}" alt="${esc(pretty || r)}" title="${esc(pretty || r)}">` : `<span class="w">${esc(pretty || r)}</span>`;
+}
+// Ordre du jeu : arme, no-scope, fumée, mur, tête ; aveuglé et en l'air avant l'arme.
+function killIcons(k) {
+  return `${k.blind ? ico('blind_kill', 'Tireur aveuglé') : ''}${k.air || k.inair ? ico('inairkill', 'En l\'air') : ''}${weaponIco(k.wr || k.weaponRaw, k.w || k.weapon)}${k.ns || k.noscope ? ico('noscope', 'No-scope') : ''}${k.smoke ? ico('smoke_kill', 'À travers la fumée') : ''}${k.wall || k.wallbang ? ico('penetrate', 'À travers un mur') : ''}${k.hs || k.headshot ? ico('icon_headshot', 'Tir à la tête') : ''}`;
 }
 
 // ---------- Replay 2D d'un match (sans lancer le jeu) ----------
@@ -912,7 +934,8 @@ function drawReplay() {
     if (feed.dataset.key !== key) {
       feed.dataset.key = key;
       const nm = (i) => (i >= 0 ? d.players[i].name : 'Monde');
-      feed.innerHTML = recent.map((k) => `<div class="feed-row${k.a === d.me && d.me >= 0 ? ' mine' : ''}"><span style="color:${TEAM_COLOR[now[k.a]?.team] || '#ddd'}">${esc(nm(k.a))}</span><span class="w">${esc(k.w)}${k.hs ? ' <b>HS</b>' : ''}</span><span style="color:${TEAM_COLOR[now[k.v]?.team] || '#ddd'}">${esc(nm(k.v))}</span></div>`).join('');
+      const col = (i) => TEAM_COLOR[sampleAt(d, Math.max(d.first, t - 64))[i]?.team] || '#ddd';
+      feed.innerHTML = recent.map((k) => `<div class="feed-row kfeed${(k.a === d.me || k.v === d.me) && d.me >= 0 ? ' mine' : ''}"><span style="color:${col(k.a)}">${esc(nm(k.a))}</span>${k.as >= 0 ? `<span class="plus">+</span>${k.fa && ICONS?.weapons?.flashbang_assist ? `<img class="kw small" src="${fileUrl(ICONS.weapons.flashbang_assist)}" alt="Flash">` : ''}<span style="color:${col(k.as)}">${esc(nm(k.as))}</span>` : ''}<span class="icons">${killIcons(k)}</span><span style="color:${col(k.v)}">${esc(nm(k.v))}</span></div>`).join('');
     }
   }
   const teams = $('#rTeams');
@@ -925,6 +948,155 @@ function drawReplay() {
     }).join('');
     if (teams.dataset.html !== html) { teams.dataset.html = html; teams.innerHTML = html; }
   }
+}
+
+// ---------- Statistiques façon Leetify ----------
+
+const RANK_NAMES = ['', 'Argent I', 'Argent II', 'Argent III', 'Argent IV', 'Argent Élite', 'Argent Élite Master', "Nova d'or I", "Nova d'or II", "Nova d'or III", "Nova d'or Master", 'Gardien I', 'Gardien II', 'Gardien Élite', 'Gardien Distingué', 'Aigle légendaire', 'Aigle légendaire Master', 'Suprême Master First Class', 'Élite globale'];
+const premierTier = (r) => (r >= 30000 ? 'gold' : r >= 25000 ? 'red' : r >= 20000 ? 'pink' : r >= 15000 ? 'purple' : r >= 10000 ? 'blue' : r >= 5000 ? 'sky' : 'grey');
+const fmtRating = (r) => (r > 0 ? `+${r.toFixed(2)}` : r.toFixed(2));
+const ratingBand = (r) => (r > 5.12 ? ['Excellent', 'great'] : r > 2.09 ? ['Bon', 'good'] : r >= -2.09 ? ['Dans la moyenne', 'avg'] : r >= -5.12 ? ['En dessous', 'sub'] : ['Difficile', 'poor']);
+const meOf = (m) => m.stats?.players.find((p) => p.id === String(state.settings?.steam?.steamId64));
+
+function premierBadge(r) {
+  return `<span class="premier ${premierTier(r)}"><b>${String(r).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')}</b></span>`;
+}
+
+function scoreboard(m) {
+  if (!m.stats) return '';
+  const me = String(state.settings?.steam?.steamId64);
+  const myTeam = meOf(m)?.team;
+  const teams = [...new Set(m.stats.players.map((p) => p.team))].sort((a, b) => (a === myTeam ? -1 : b === myTeam ? 1 : 0));
+  const table = (tn) => `<table class="board"><thead><tr><th scope="col">${tn === myTeam ? 'Ton équipe' : 'Adversaires'}</th><th scope="col">K</th><th scope="col">D</th><th scope="col">A</th><th scope="col">ADR</th><th scope="col">HS</th><th scope="col">KAST</th><th scope="col">Ouv.</th><th scope="col">Note</th></tr></thead><tbody>
+    ${m.stats.players.filter((p) => p.team === tn).map((p) => `<tr class="${p.id === me ? 'me' : ''}"><th scope="row">${esc(p.name)}</th><td>${p.k}</td><td>${p.d}</td><td>${p.a}</td><td>${p.adr}</td><td>${p.hs}%</td><td>${p.kast}%</td><td>${p.open.won}/${p.open.att}</td><td class="r ${ratingBand(p.rating)[1]}">${fmtRating(p.rating)}</td></tr>`).join('')}
+  </tbody></table>`;
+  const mine = meOf(m);
+  const bars = mine ? `<div class="rbars" aria-label="Ta note manche par manche">${mine.roundImpact.map((v, i) => `<span title="Manche ${i + 1} : ${v > 0 ? '+' : ''}${v}" class="${v >= 0 ? 'up' : 'down'}" style="height:${Math.min(100, Math.abs(v))}%"></span>`).join('')}</div>` : '';
+  return `<div class="kr-head"><h3 class="mh">Tableau des scores</h3></div>${teams.map(table).join('')}
+    ${bars ? `<div class="kr-head"><h3 class="mh">Ton impact manche par manche</h3><span class="sub">Au-dessus de la ligne, tu as fait gagner des chances de victoire à ton équipe.</span></div>${bars}` : ''}`;
+}
+
+async function viewStats() {
+  const ranks = await api.call('cs2:ranks').catch(() => ({ history: [] }));
+  const st = state.settings?.steam || {};
+  const games = state.matches.filter((m) => meOf(m)).slice(0, 30);
+  const sum = (f) => games.reduce((s, m) => s + (f(meOf(m)) || 0), 0);
+  const n = games.length;
+  const name = st.playerName || (n ? meOf(games[0]).name : 'Toi');
+  const rounds = sum((p) => p.rounds) || 1;
+  const k = sum((p) => p.k), d = sum((p) => p.d) || 1;
+  const avg = {
+    rating: n ? sum((p) => p.rating * p.rounds) / rounds : 0,
+    kd: k / d, adr: sum((p) => p.adr * p.rounds) / rounds, hs: k ? sum((p) => (p.hs / 100) * p.k) / k * 100 : 0,
+    kast: sum((p) => (p.kast / 100) * p.rounds) / rounds * 100,
+    win: n ? games.filter((m) => m.result === 'win').length / n * 100 : 0,
+    acc: sum((p) => p.acc.hits) / (sum((p) => p.acc.shots) || 1) * 100,
+    headAcc: sum((p) => p.acc.hits * p.acc.head / 100) / (sum((p) => p.acc.hits) || 1) * 100,
+    openWin: sum((p) => p.open.won) / (sum((p) => p.open.att) || 1) * 100, openAtt: sum((p) => p.open.att) / Math.max(1, n),
+    trades: sum((p) => p.trades.kills) / Math.max(1, n), traded: sum((p) => p.trades.traded) / (d || 1) * 100,
+    clutchW: sum((p) => p.clutch.won), clutchA: sum((p) => p.clutch.att),
+    flashes: sum((p) => p.util.flashes) / Math.max(1, n), perFlash: sum((p) => p.util.enemiesFlashed) / (sum((p) => p.util.flashes) || 1),
+    flashAssists: sum((p) => p.util.flashAssists) / Math.max(1, n), hePer: sum((p) => p.util.heDmg) / (sum((p) => p.util.he) || 1),
+    utilDmg: sum((p) => p.util.heDmg + p.util.fireDmg) / Math.max(1, n),
+    multi: [2, 3, 4, 5].map((x) => sum((p) => p.multi[x]))
+  };
+  // Repères d'un joueur moyen, pour dire ce qui va bien et ce qui est à travailler.
+  const checks = [
+    ['Dégâts par manche', avg.adr, 80, (v) => `${Math.round(v)}`],
+    ['Précision sur les ennemis', avg.acc, 20, (v) => `${v.toFixed(1)} %`],
+    ['Tirs à la tête', avg.headAcc, 18, (v) => `${Math.round(v)} %`],
+    ["Duels d'ouverture gagnés", avg.openWin, 50, (v) => `${Math.round(v)} %`],
+    ['Manches utiles (KAST)', avg.kast, 70, (v) => `${Math.round(v)} %`],
+    ['Ennemis aveuglés par flash', avg.perFlash, 0.8, (v) => v.toFixed(2)],
+    ['Dégâts par HE', avg.hePer, 20, (v) => `${Math.round(v)}`]
+  ].map(([label, v, ref, f]) => ({ label, v, ref, f, ratio: v / ref }));
+  const strengths = checks.filter((c) => c.ratio >= 1.1).sort((a, b) => b.ratio - a.ratio).slice(0, 3);
+  const work = checks.filter((c) => c.ratio < 0.95).sort((a, b) => a.ratio - b.ratio).slice(0, 3);
+
+  const maps = new Map();
+  for (const m of games) {
+    const p = meOf(m); const x = maps.get(m.map) || { n: 0, w: 0, r: 0, rounds: 0, adr: 0 };
+    x.n += 1; x.w += m.result === 'win' ? 1 : 0; x.r += p.rating * p.rounds; x.rounds += p.rounds; x.adr += p.adr * p.rounds;
+    maps.set(m.map, x);
+  }
+  const hist = ranks.history || [];
+  const chart = (vals, h = 90) => {
+    if (vals.length < 2) return '';
+    const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
+    const pts = vals.map((v, i) => `${(i / (vals.length - 1)) * 600},${h - 6 - ((v - min) / span) * (h - 12)}`).join(' ');
+    return `<svg class="spark" viewBox="0 0 600 ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}"/></svg>`;
+  };
+  const band = ratingBand(avg.rating);
+  const kpi = (label, value, sub = '') => `<div class="kpi"><span>${label}</span><b>${value}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+  const row = (label, value) => `<div class="srow"><span>${label}</span><b>${value}</b></div>`;
+
+  main.innerHTML = `<div class="page stats-page">
+    <div class="stats-head">
+      <div><h1>${esc(name)}</h1><p class="sub">${n ? `Sur tes ${n} derniers matchs analysés` : 'Aucun match analysé pour l\'instant'}</p></div>
+      <div class="ranks">
+        ${ranks.premier ? `<div class="rank-card"><span>Premier</span>${premierBadge(ranks.premier.rank)}<small>${ranks.premier.wins} victoires</small></div>` : ''}
+        ${ranks.competitive ? `<div class="rank-card"><span>Compétitif</span><b>${esc(RANK_NAMES[ranks.competitive.rank] || '')}</b><small>${ranks.competitive.wins} victoires</small></div>` : ''}
+        ${ranks.wingman ? `<div class="rank-card"><span>Ailiers</span><b>${esc(RANK_NAMES[ranks.wingman.rank] || '')}</b><small>${ranks.wingman.wins} victoires</small></div>` : ''}
+        ${!ranks.premier && !ranks.competitive ? `<div class="rank-card empty-rank"><span>Ton rang</span><small>Connecte ton compte Steam principal pour l'afficher.</small><button class="btn small primary" data-qr="1">Connecter mon compte Steam</button></div>` : ''}
+      </div>
+    </div>
+    ${hist.length > 1 ? `<section class="box"><h2>Évolution de ton rang Premier</h2>${chart(hist.map((h) => h.rating))}<p class="sub">De ${hist[0].rating} à ${hist[hist.length - 1].rating}, relevé à chaque connexion de Fragbox à Steam.</p></section>` : ''}
+    ${n ? `
+    <div class="kpis">
+      ${kpi('Note d\'impact', `<span class="r ${band[1]}">${fmtRating(avg.rating)}</span>`, band[0])}
+      ${kpi('K/D', avg.kd.toFixed(2))}${kpi('ADR', Math.round(avg.adr))}${kpi('Tirs à la tête', `${Math.round(avg.hs)} %`, 'des kills')}
+      ${kpi('KAST', `${Math.round(avg.kast)} %`)}${kpi('Victoires', `${Math.round(avg.win)} %`)}
+    </div>
+    <section class="box"><h2>Ta note d'impact, match par match</h2>
+      <div class="rbars big">${[...games].reverse().map((m) => { const r = meOf(m).rating; return `<span title="${esc(m.map)}, ${esc(fmtWhen(m.playedAt))} : ${fmtRating(r)}" class="${r >= 0 ? 'up' : 'down'}" style="height:${Math.min(100, Math.abs(r) * 6)}%"></span>`; }).join('')}</div>
+      <p class="sub">Comme sur Leetify : chaque kill, dégât, flash ou échange qui fait monter les chances de victoire de ton équipe te rapporte des points ; chaque mort t'en retire. 0 = joueur moyen.</p></section>
+    <div class="focus">
+      <section class="box"><h2>Tes points forts</h2>${strengths.length ? strengths.map((c) => row(c.label, `${c.f(c.v)} <small>repère ${c.f(c.ref)}</small>`)).join('') : '<p class="sub">Joue encore quelques matchs pour les voir apparaître.</p>'}</section>
+      <section class="box"><h2>À travailler</h2>${work.length ? work.map((c) => row(c.label, `${c.f(c.v)} <small>repère ${c.f(c.ref)}</small>`)).join('') : '<p class="sub">Rien sous la moyenne, bien joué.</p>'}</section>
+    </div>
+    <div class="sgrid">
+      <section class="box"><h2>Tir</h2>${row('Précision sur les ennemis', `${avg.acc.toFixed(1)} %`)}${row('Touches à la tête', `${Math.round(avg.headAcc)} %`)}${row('Kills à la tête', `${Math.round(avg.hs)} %`)}${row('Multi-kills', `${avg.multi[0]} × 2K, ${avg.multi[1]} × 3K, ${avg.multi[2]} × 4K, ${avg.multi[3]} ace`)}</section>
+      <section class="box"><h2>Duels</h2>${row("Duels d'ouverture gagnés", `${Math.round(avg.openWin)} %`)}${row("Duels d'ouverture par match", avg.openAtt.toFixed(1))}${row('Kills d\'échange par match', avg.trades.toFixed(1))}${row('Tes morts vengées', `${Math.round(avg.traded)} %`)}${row('Clutchs gagnés', `${avg.clutchW} sur ${avg.clutchA}`)}</section>
+      <section class="box"><h2>Utilitaires</h2>${row('Flashs par match', avg.flashes.toFixed(1))}${row('Ennemis aveuglés par flash', avg.perFlash.toFixed(2))}${row('Kills aidés par tes flashs', `${avg.flashAssists.toFixed(1)} par match`)}${row('Dégâts par HE', Math.round(avg.hePer))}${row('Dégâts des grenades par match', Math.round(avg.utilDmg))}</section>
+    </div>
+    <section class="box"><h2>Par carte</h2><table class="board maps"><thead><tr><th scope="col">Carte</th><th scope="col">Matchs</th><th scope="col">Victoires</th><th scope="col">ADR</th><th scope="col">Note</th></tr></thead><tbody>
+      ${[...maps].sort((a, b) => b[1].n - a[1].n).map(([map, x]) => `<tr><th scope="row">${esc(map)}</th><td>${x.n}</td><td>${Math.round((x.w / x.n) * 100)} %</td><td>${Math.round(x.adr / x.rounds)}</td><td class="r ${ratingBand(x.r / x.rounds)[1]}">${fmtRating(x.r / x.rounds)}</td></tr>`).join('')}
+    </tbody></table></section>
+    <section class="box"><h2>Derniers matchs</h2><table class="board"><thead><tr><th scope="col">Match</th><th scope="col">Score</th><th scope="col">K/D/A</th><th scope="col">ADR</th><th scope="col">HS</th><th scope="col">Note</th></tr></thead><tbody>
+      ${games.slice(0, 12).map((m) => { const p = meOf(m); return `<tr class="clickable" data-goto-match="${esc(m.id)}"><th scope="row">${esc(m.map)} <span class="sub">${esc(fmtWhen(m.playedAt))}</span></th><td class="${m.result === 'win' ? 'win' : m.result === 'loss' ? 'loss' : ''}">${m.roundsWon ?? ''} – ${m.roundsLost ?? ''}</td><td>${p.k}/${p.d}/${p.a}</td><td>${p.adr}</td><td>${p.hs}%</td><td class="r ${ratingBand(p.rating)[1]}">${fmtRating(p.rating)}</td></tr>`; }).join('')}
+    </tbody></table></section>`
+    : `<div class="empty"><h2>Pas encore de statistiques</h2><p>Les stats sont calculées à partir des démos de tes matchs. Télécharge un match dans CS2, ou connecte ton compte Steam pour les récupérer tout seul.</p><div class="actions"><button class="btn primary" data-qr="1">Connecter mon compte Steam</button><button class="btn" data-go="matches">Voir mes matchs</button></div></div>`}
+  </div>`;
+  bindCommon();
+  $$('[data-qr]').forEach((b) => b.onclick = qrBox);
+  $$('[data-goto-match]').forEach((r) => r.onclick = () => { state.openMatch = r.dataset.gotoMatch; go('matches'); });
+}
+
+// Connexion Steam par QR code
+async function qrBox() {
+  const d = $('#dialog');
+  d.innerHTML = `<form method="dialog" class="qr-form"><h2>Connecter ton compte Steam</h2>
+    <div class="qr-wrap" id="qrImg"><span class="sub">Préparation du QR code…</span></div>
+    <ol class="steps"><li>Ouvre l'appli Steam sur ton téléphone.</li><li>Touche l'icône du bouclier (Steam Guard), puis « Scanner un QR code ».</li><li>Scanne ce code et valide la connexion.</li></ol>
+    <p class="sub" id="qrState">Le code est valable 3 minutes. Ton mot de passe n'est jamais demandé.</p>
+    <div class="actions"><button class="btn" value="cancel">Fermer</button></div></form>`;
+  d.showModal();
+  d.onclose = () => { off(); api.call('cs2:qrCancel'); };
+  const off = api.on('cs2:qr', async (s) => {
+    const el = $('#qrState'); if (!el) return;
+    if (s.status === 'scanned') el.textContent = 'Code scanné : valide la connexion dans l\'appli Steam.';
+    if (s.status === 'expired') el.textContent = 'Le code a expiré. Ferme et recommence.';
+    if (s.status === 'error') el.textContent = `Connexion impossible : ${s.error}`;
+    if (s.status === 'done') {
+      el.textContent = `Compte ${s.account} connecté. Fragbox récupère tes matchs…`;
+      state.settings = await api.call('settings:get');
+      setTimeout(() => { if (d.open) d.close(); render(); }, 1500);
+    }
+  });
+  const r = await act(() => api.call('cs2:qrStart'));
+  const box = $('#qrImg');
+  if (r && box) box.innerHTML = `<img src="${r.image}" alt="QR code de connexion Steam" width="280" height="280">`;
+  else if (box) box.innerHTML = '<span class="sub">Impossible de joindre Steam pour le moment.</span>';
 }
 
 // ---------- Frag movies ----------

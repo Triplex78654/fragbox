@@ -106,6 +106,7 @@ recorder.on('clip', async (c) => {
   if (it) library.enrich([it], (done) => send('lib:item', done));
 });
 cs2.events.on('log', (m) => send('cs2:log', m));
+cs2.events.on('ranks', (r) => send('cs2:ranks', r));
 updater.events.on('state', (s) => send('update:state', s));
 cs2.events.on('matches', async (m) => send('cs2:matches', await cs2.withMapImages(m)));
 
@@ -184,6 +185,10 @@ handle('clipboard:write', (text) => clipboard.writeText(String(text)));
 handle('cs2:matches', () => cs2.withMapImages(cs2.listMatches()));
 handle('cs2:watch', (id) => cs2.watchDemo(id));
 handle('cs2:replay', (id) => cs2.replayData(id));
+handle('cs2:qrStart', () => cs2.qrLogin((st) => send('cs2:qr', st)));
+handle('cs2:qrCancel', () => cs2.cancelQr());
+handle('cs2:ranks', () => cs2.loadRanks());
+handle('cs2:icons', () => cs2.killIcons());
 handle('cs2:sync', () => cs2.syncMatches());
 handle('cs2:importDemo', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Démo CS2', extensions: ['dem'] }] });

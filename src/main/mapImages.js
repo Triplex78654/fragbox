@@ -22,7 +22,7 @@ function readIndex(root) {
         const name = str(); if (!name) break;
         const pre = buf.readUInt16LE(p + 4), arc = buf.readUInt16LE(p + 6), off = buf.readUInt32LE(p + 8), len = buf.readUInt32LE(p + 12);
         p += 18 + pre;
-        if (dir.startsWith('panorama/images/map_icons/screenshots/') || dir === 'panorama/images/overheadmaps' || dir === 'resource/overviews') out.set(`${dir}/${name}.${ext}`, { arc, off, len });
+        if (dir.startsWith('panorama/images/map_icons/screenshots/') || dir === 'panorama/images/overheadmaps' || dir === 'resource/overviews' || dir === 'panorama/images/hud/deathnotice' || dir === 'panorama/images/icons/equipment') out.set(`${dir}/${name}.${ext}`, { arc, off, len });
       }
     }
   }
@@ -126,6 +126,35 @@ function radar(map, root) {
   return null;
 }
 
+// Icônes du fil des kills (tête, à travers un mur, à travers la fumée, en l'air, aveuglé, no-scope)
+// et des armes, tirées des fichiers du jeu : des SVG rangés tels quels dans les .vsvg_c.
+let iconCache = null;
+function icons(root) {
+  if (iconCache) return iconCache;
+  const dir = path.join(cacheDir(), 'icons');
+  const done = path.join(dir, 'index.json');
+  if (fs.existsSync(done)) { iconCache = JSON.parse(fs.readFileSync(done, 'utf8')); return iconCache; }
+  if (!root) return null;
+  try {
+    if (!index) index = readIndex(root);
+    fs.mkdirSync(dir, { recursive: true });
+    const out = { notice: {}, weapons: {}, dir };
+    for (const key of index.keys()) {
+      const m = key.match(/^panorama\/images\/(hud\/deathnotice|icons\/equipment)\/([\w-]+)\.vsvg_c$/);
+      if (!m) continue;
+      const data = readEntry(root, key);
+      const i = data.indexOf('<svg'), j = data.lastIndexOf('</svg>');
+      if (i < 0 || j < 0) continue;
+      const file = path.join(dir, `${m[1].startsWith('hud') ? 'n_' : 'w_'}${m[2]}.svg`);
+      fs.writeFileSync(file, data.subarray(i, j + 6));
+      (m[1].startsWith('hud') ? out.notice : out.weapons)[m[2]] = file;
+    }
+    fs.writeFileSync(done, JSON.stringify(out));
+    iconCache = out;
+    return out;
+  } catch { return null; }
+}
+
 const codes = (map) => {
   const k = String(map || '').toLowerCase().replace(/\s+/g, '').replace(/^dustii$/, 'dust2');
   return k.includes('_') ? [k] : [`de_${k}`, `cs_${k}`, `ar_${k}`];
@@ -161,4 +190,4 @@ function mapImage(map, root) {
   return null;
 }
 
-module.exports = { mapImage, radar, vtexToPng };
+module.exports = { mapImage, radar, vtexToPng, icons };

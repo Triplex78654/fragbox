@@ -89,7 +89,17 @@ function connectBot({ password } = {}) {
     bot.on('refreshToken', (token) => settings.save({ steam: { botRefreshToken: token } }));
     bot.on('loggedOn', () => { log('Bot Steam connecté, lancement de CS2 côté serveur…'); bot.gamesPlayed([730]); });
     bot.on('error', (e) => fail(new Error(`Connexion Steam impossible : ${e.message}`)));
-    gc.on('connectedToGC', () => { log('Connecté au coordinateur de CS2.'); resolve(gc); });
+    gc.on('connectedToGC', () => {
+      log('Connecté au coordinateur de CS2.');
+      resolve(gc);
+      const me = settings.load().steam.steamId64;
+      if (me) gc.requestPlayersProfile(me, (p) => { if (p) saveRanks(p.rankings?.length ? p.rankings : [p.ranking]); });
+    });
+    gc.on('accountData', (hello) => {
+      if (bot.steamID && String(bot.steamID.getSteamID64()) === String(settings.load().steam.steamId64)) {
+        saveRanks(hello.rankings?.length ? hello.rankings : [hello.ranking]);
+      }
+    });
     setTimeout(() => fail(new Error('Le coordinateur de CS2 ne répond pas. Réessaie dans quelques minutes.')), 90000);
   });
 
@@ -132,7 +142,7 @@ async function downloadDemo(url, out) {
 
 // ---------- Analyse de la démo ----------
 
-const ANALYSIS_VERSION = 2;
+const ANALYSIS_VERSION = 3;
 
 const WEAPONS = {
   ak47: 'AK-47', m4a1: 'M4A4', m4a1_silencer: 'M4A1-S', m4a1_silencer_off: 'M4A1-S', awp: 'AWP', deagle: 'Desert Eagle',
@@ -197,7 +207,8 @@ function analyzeDemo(demoPath, steamId64) {
   const kills = deaths.filter((d) => String(d.attacker_steamid) === me && String(d.user_steamid) !== me)
     .map((d) => ({
       tick: d.tick, round: roundOf(d), victim: d.user_name || '?', weapon: weaponName(d.weapon),
-      headshot: !!d.headshot, wallbang: Number(d.penetrated) > 0, noscope: !!d.noscope, smoke: !!d.thrusmoke
+      headshot: !!d.headshot, wallbang: Number(d.penetrated) > 0, noscope: !!d.noscope, smoke: !!d.thrusmoke,
+      inair: !!d.attackerinair, blind: !!d.attackerblind, weaponRaw: String(d.weapon || '')
     }));
   const myDeaths = deaths.filter((d) => String(d.user_steamid) === me).length;
   const assists = deaths.filter((d) => String(d.assister_steamid) === me).length;
@@ -311,6 +322,7 @@ async function processDemoFile(demoPath, extra = {}) {
   if (!settings.load().steam.steamId64) throw new Error('Indique ton SteamID64 dans Matchs CS2.');
   log('Analyse de la démo…');
   const a = analyzeDemo(demoPath, settings.load().steam.steamId64);
+  try { a.stats = require('./stats').computeStats(demoPath); } catch { /* stats indisponibles */ }
   const id = extra.id || path.basename(demoPath, '.dem');
   const m = {
     id,
@@ -439,8 +451,15 @@ async function upgradeOldMatches() {
   const me = settings.load().steam.steamId64;
   if (!me) return;
   for (const m of listMatches()) {
-    if ((m.analysisVersion || 1) >= ANALYSIS_VERSION || !m.demoPath || !fs.existsSync(m.demoPath)) continue;
-    try { saveMatch({ ...m, ...analyzeDemo(m.demoPath, me), recorded: m.recorded || [] }); } catch { /* démo illisible */ }
+    if (!m.demoPath || !fs.existsSync(m.demoPath)) continue;
+    const old = (m.analysisVersion || 1) < ANALYSIS_VERSION;
+    if (!old && m.stats) continue;
+    try {
+      const next = old ? { ...m, ...analyzeDemo(m.demoPath, me), recorded: m.recorded || [] } : { ...m };
+      next.stats = require('./stats').computeStats(m.demoPath);
+      saveMatch(next);
+      await new Promise((r) => setTimeout(r, 50));
+    } catch { /* démo illisible */ }
   }
 }
 
@@ -458,9 +477,65 @@ function startAuto() {
 }
 
 
+
+// ---------- Rangs (Premier, compétitif, ailiers) ----------
+
+const RANK_TYPES = { 6: 'competitive', 7: 'wingman', 11: 'premier' };
+function ranksFile() { return path.join(dataDir(), 'ranks.json'); }
+function loadRanks() { try { return JSON.parse(fs.readFileSync(ranksFile(), 'utf8')); } catch { return { history: [] }; } }
+function saveRanks(list) {
+  const r = loadRanks();
+  let changed = false;
+  for (const x of (list || []).filter(Boolean)) {
+    const type = RANK_TYPES[x.rank_type_id];
+    if (!type || !x.rank_id) continue;
+    r[type] = { rank: x.rank_id, wins: x.wins || 0, perMap: (x.per_map_rank || []).map((m) => ({ mapId: m.map_id, rank: m.rank_id, wins: m.wins })) };
+    if (type === 'premier') {
+      const last = r.history[r.history.length - 1];
+      if (!last || last.rating !== x.rank_id) r.history.push({ at: new Date().toISOString(), rating: x.rank_id });
+    }
+    changed = true;
+  }
+  if (!changed) return;
+  r.updatedAt = new Date().toISOString();
+  fs.writeFileSync(ranksFile(), JSON.stringify(r, null, 2));
+  events.emit('ranks', r);
+}
+
+// ---------- Connexion Steam par QR code (appli Steam du téléphone) ----------
+
+let qrSession = null;
+async function qrLogin(onState) {
+  const { LoginSession, EAuthTokenPlatformType } = require('steam-session');
+  if (qrSession) { try { qrSession.cancelLoginAttempt(); } catch { /* déjà fini */ } }
+  const session = new LoginSession(EAuthTokenPlatformType.SteamClient);
+  qrSession = session;
+  session.loginTimeout = 3 * 60 * 1000;
+  session.on('remoteInteraction', () => onState({ status: 'scanned' }));
+  session.on('authenticated', () => {
+    const me = settings.load().steam.steamId64;
+    const isMain = !me || String(session.steamID.getSteamID64()) === String(me);
+    settings.save({ steam: { botRefreshToken: session.refreshToken, botUser: session.accountName, botIsMain: isMain } });
+    if (!me) settings.save({ steam: { steamId64: String(session.steamID.getSteamID64()) } });
+    disconnectBot();
+    qrSession = null;
+    onState({ status: 'done', account: session.accountName, isMain });
+    log(`Compte Steam ${session.accountName} connecté.`);
+    syncMatches({ quiet: false }).catch((e) => log(e.message));
+  });
+  session.on('timeout', () => { qrSession = null; onState({ status: 'expired' }); });
+  session.on('error', (e) => { qrSession = null; onState({ status: 'error', error: e.message }); });
+  const start = await session.startWithQR();
+  const QR = require('qrcode');
+  const image = await QR.toDataURL(start.qrChallengeUrl, { margin: 1, width: 280, color: { dark: '#111318', light: '#FFFFFF' } });
+  session.on('polling', () => {});
+  return { image };
+}
+function cancelQr() { if (qrSession) { try { qrSession.cancelLoginAttempt(); } catch { /* fini */ } qrSession = null; } }
+
 // ---------- Revoir un match en 2D, sans lancer le jeu ----------
 
-const REPLAY_VERSION = 2;
+const REPLAY_VERSION = 3;
 const STEP = 16; // un échantillon tous les 16 ticks (4 par seconde), lissé à l'affichage
 
 async function replayData(matchId) {
@@ -516,7 +591,11 @@ async function replayData(matchId) {
   const sid = (v) => idx.get(String(v));
   const kills = of('player_death')
     .filter((d) => sid(d.user_steamid) !== undefined)
-    .map((d) => ({ t: d.tick, a: sid(d.attacker_steamid) ?? -1, v: sid(d.user_steamid), w: weaponName(d.weapon), hs: !!d.headshot }));
+    .map((d) => ({
+      t: d.tick, a: sid(d.attacker_steamid) ?? -1, v: sid(d.user_steamid), w: weaponName(d.weapon), wr: String(d.weapon || ''), hs: !!d.headshot,
+      wall: Number(d.penetrated) > 0, smoke: !!d.thrusmoke, air: !!d.attackerinair, blind: !!d.attackerblind, ns: !!d.noscope,
+      as: d.assister_steamid && sid(d.assister_steamid) !== undefined ? sid(d.assister_steamid) : -1, fa: !!d.assistedflash
+    }));
   // Grenades : explosion, puis fin de la fumée ou du feu (même entité).
   const ENDS = { smokegrenade_detonate: 'smokegrenade_expired', inferno_startburn: 'inferno_expire' };
   const nades = all.filter((e) => NADES[e.event_name] && e.x !== undefined).map((e) => {
@@ -665,6 +744,12 @@ async function watchDemo(matchId) {
 }
 
 // Image de la carte pour chaque match.
+async function killIcons() {
+  let root = null;
+  try { ({ root } = await findCs2()); } catch { /* CS2 absent */ }
+  return require('./mapImages').icons(root);
+}
+
 async function withMapImages(list) {
   let root = null;
   try { ({ root } = await findCs2()); } catch { /* CS2 absent */ }
@@ -752,7 +837,7 @@ function forgetFile(file) {
   }
 }
 
-module.exports = { forgetFile, watchDemo, withMapImages, replayData,
+module.exports = { killIcons, forgetFile, watchDemo, withMapImages, replayData, qrLogin, cancelQr, loadRanks,
   events, decodeShareCode, fetchNewShareCodes, syncMatches, processDemoFile, analyzeDemo,
   listMatches, recordKills, connectBot, disconnectBot, setGuardAsker, findCs2,
   startAuto, importReplays, detectSteamAccount

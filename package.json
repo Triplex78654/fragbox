@@ -1,7 +1,7 @@
 {
   "name": "fragbox",
   "productName": "Fragbox",
-  "version": "0.2.10",
+  "version": "0.2.11",
   "description": "Enregistre tes meilleurs moments en jeu, récupère tes démos CS2 et monte des frag movies, gratuitement et en local.",
   "main": "src/main/main.js",
   "author": "Louis Varlet",
@@ -20,6 +20,7 @@
     "electron-updater": "^6.8.11",
     "ffmpeg-static": "^5.3.0",
     "globaloffensive": "^3.3.0",
+    "qrcode": "^1.5.4",
     "steam-user": "^5.3.0",
     "unbzip2-stream": "^1.4.3",
     "vosk-browser": "^0.0.8"
