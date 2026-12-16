@@ -205,10 +205,12 @@ dialog form { display: flex; flex-direction: column; gap: 14px; }
 /* Historique des matchs, en lignes compactes */
 .mlist { display: flex; flex-direction: column; gap: 10px; }
 .mrow { border-radius: 10px; background: var(--panel); overflow: hidden; }
-.mrow-head { width: 100%; display: grid; grid-template-columns: 132px minmax(140px, 1.2fr) 150px 120px 90px minmax(0, 1.5fr) 24px; gap: 18px; align-items: center; padding: 10px 18px 10px 10px; border: 0; background: transparent; color: var(--text); text-align: left; }
+.mrow-top { display: flex; align-items: stretch; }
+.mrow-top > .map-tile { flex: none; width: 132px; margin: 10px 0 10px 10px; }
+.mrow-head { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(140px, 1.2fr) 150px 120px 90px minmax(0, 1.5fr) 24px; gap: 18px; align-items: center; padding: 10px 18px 10px 18px; border: 0; background: transparent; color: var(--text); text-align: left; }
 .mrow-head:hover { background: #22262E; }
 .mrow-head:focus-visible { outline-offset: -2px; }
-.map-tile { position: relative; height: 74px; border-radius: 6px; background: #2A241B; overflow: hidden; border-left: 4px solid var(--line-2); }
+.map-tile { position: relative; height: 74px; padding: 0; border-top: 0; border-right: 0; border-bottom: 0; color: inherit; border-radius: 6px; background: #2A241B; overflow: hidden; border-left: 4px solid var(--line-2); }
 .map-tile.win { border-left-color: var(--ok); }
 .map-tile.loss { border-left-color: var(--kill); }
 .map-tile span { position: absolute; left: 10px; bottom: -4px; font-family: var(--display); font-weight: 700; font-size: 30px; color: rgba(255, 255, 255, .08); white-space: nowrap; }
@@ -253,7 +255,7 @@ dialog form { display: flex; flex-direction: column; gap: 14px; }
 .make-bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 12px 14px; border-radius: 8px; background: #23272F; }
 .setup { border-top: 1px solid var(--line); padding-top: 18px; }
 .setup summary { cursor: pointer; font-family: var(--display); font-size: 20px; font-weight: 600; margin-bottom: 18px; }
-@media (max-width: 1100px) { .mrow-head { grid-template-columns: 110px 1fr 120px 100px 24px; } .mrow-head .kda:nth-of-type(2), .mrow-tags { display: none; } }
+@media (max-width: 1100px) { .mrow-head { grid-template-columns: 1fr 120px 100px 24px; } .mrow-top > .map-tile { width: 110px; } .mrow-head .kda:nth-of-type(2), .mrow-tags { display: none; } }
 
 /* Lecteur du match et kills par manche */
 .mplayer { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; }
@@ -310,3 +312,10 @@ dialog form { display: flex; flex-direction: column; gap: 14px; }
 .share-menu button:hover, .share-menu button:focus-visible { background: #2A2E36; outline: none; }
 @media (hover: none) { .card-wrap .file-actions { opacity: 1; } }
 .card-wrap:hover .thumb .feed, .card-wrap:focus-within .thumb .feed { opacity: 0; }
+
+/* Miniature du match, cliquable pour le regarder */
+button.map-tile:not(:disabled) { cursor: pointer; }
+.map-tile .play { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(10, 11, 14, .35); opacity: 0; transition: opacity .12s; }
+.map-tile .play svg { width: 30px; height: 30px; padding: 7px; border-radius: 50%; background: rgba(255, 255, 255, .92); fill: #121418; }
+.map-tile:hover .play, .map-tile:focus-visible .play { opacity: 1; }
+.map-tile.has-img img { filter: saturate(.9); }

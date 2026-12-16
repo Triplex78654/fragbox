@@ -107,7 +107,7 @@ recorder.on('clip', async (c) => {
 });
 cs2.events.on('log', (m) => send('cs2:log', m));
 updater.events.on('state', (s) => send('update:state', s));
-cs2.events.on('matches', (m) => send('cs2:matches', m));
+cs2.events.on('matches', async (m) => send('cs2:matches', await cs2.withMapImages(m)));
 
 let guardResolve = null;
 cs2.setGuardAsker(({ domain, lastWrong }) => new Promise((resolve, reject) => {
@@ -181,7 +181,8 @@ handle('share:r2', async (file) => { const url = await share.toR2(file); clipboa
 handle('share:drive', (file) => share.toDrive(file));
 handle('clipboard:write', (text) => clipboard.writeText(String(text)));
 
-handle('cs2:matches', () => cs2.listMatches());
+handle('cs2:matches', () => cs2.withMapImages(cs2.listMatches()));
+handle('cs2:watch', (id) => cs2.watchDemo(id));
 handle('cs2:sync', () => cs2.syncMatches());
 handle('cs2:importDemo', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Démo CS2', extensions: ['dem'] }] });

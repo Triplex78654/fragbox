@@ -447,9 +447,18 @@ const resultLabel = (m) => ({ win: 'Victoire', loss: 'Défaite', draw: 'Égalit�
 function matchRow(m) {
   const open = state.openMatch === m.id;
   const hs = m.kills ? Math.round((m.headshots / m.kills) * 100) : 0;
+  const c0 = matchClips(m)[0];
+  const cl = c0 && state.clips.find((c) => c.file === c0.file);
+  const img = cl?.thumb || m.mapImage;
+  const canWatch = !!(m.movie || m.demoPath);
+  const watchLabel = m.movie ? `Regarder la vidéo du match sur ${m.map}` : `Regarder le match sur ${m.map} dans CS2`;
   return `<article class="mrow${open ? ' open' : ''}" aria-labelledby="m-${esc(m.id)}">
+    <div class="mrow-top">
+    <button class="map-tile${img ? ' has-img' : ''} ${esc(m.result || '')}" data-watch="${esc(m.id)}" ${canWatch ? '' : 'disabled'} aria-label="${esc(watchLabel)}" title="${canWatch ? esc(m.movie ? 'Regarder la vidéo du match' : 'Regarder le match dans CS2') : 'Démo supprimée'}">
+      ${img ? `<img src="${fileUrl(img)}" alt="">` : `<span aria-hidden="true">${esc(m.map)}</span>`}
+      ${canWatch ? '<i class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></i>' : ''}
+    </button>
     <button class="mrow-head" data-open-match="${esc(m.id)}" aria-expanded="${open}">
-      ${(() => { const c0 = matchClips(m)[0]; const cl = c0 && state.clips.find((c) => c.file === c0.file); return cl ? `<span class="map-tile has-img ${esc(m.result || '')}"><img src="${fileUrl(cl.thumb)}" alt=""></span>` : `<span class="map-tile ${esc(m.result || '')}"><span aria-hidden="true">${esc(m.map)}</span></span>`; })()}
       <span class="mrow-title"><b id="m-${esc(m.id)}">${esc(m.map)}</b><span class="sub">${esc(fmtWhen(m.playedAt))}</span></span>
       ${m.result ? `<span class="result ${esc(m.result)}">${resultLabel(m)}<b>${m.roundsWon} – ${m.roundsLost}</b></span>` : '<span></span>'}
       <span class="kda"><b>${m.kills} / ${m.deaths ?? '–'} / ${m.assists ?? '–'}</b><span>K / D / A</span></span>
@@ -457,6 +466,7 @@ function matchRow(m) {
       <span class="mrow-tags">${(m.highlights || []).slice(0, 3).map((h) => `<span class="pill${h.tag === 'Ace' ? ' ace' : ''}">${esc(h.tag)}</span>`).join('')}</span>
       <svg viewBox="0 0 24 24" aria-hidden="true" class="chev"><path d="M6 9l6 6 6-6"/></svg>
     </button>
+    </div>
     ${open ? matchDetail(m) : ''}
   </article>`;
 }
@@ -481,7 +491,8 @@ function matchDetail(m) {
         <div class="mplayer-bar"><span><b>${esc(clips[cur].tag || 'Kill')}</b>, manche ${clips[cur].round || ''}</span>
           <span class="sub">Clip ${cur + 1} sur ${clips.length}, enchaînés automatiquement</span>
           <span class="spacer"></span>
-          ${m.movie ? `<button class="btn small" data-reveal="${esc(m.movie)}">Vidéo complète du match</button>` : ''}
+          ${m.movie ? `<button class="btn small" data-playfile="${esc(m.movie)}">Vidéo complète du match</button>` : ''}
+          ${m.demoPath ? `<button class="btn small" data-watch="${esc(m.id)}" data-cs2="1">Revoir dans CS2</button>` : ''}
         </div>
       </div>`
     : `<div class="mplayer empty-player">
@@ -490,6 +501,7 @@ function matchDetail(m) {
         <div class="actions">
           <button class="btn primary" data-record="${esc(m.id)}" ${m.demoPath ? '' : 'disabled'}>Créer la vidéo de mes kills</button>
           <button class="btn" data-choose="${esc(m.id)}">${choosing ? 'Prendre tous mes kills' : 'Choisir les kills'}</button>
+          ${m.demoPath ? `<button class="btn" data-watch="${esc(m.id)}" data-cs2="1">Regarder le match dans CS2</button>` : ''}
         </div>
         ${m.demoPath ? '' : '<p class="sub">La démo de ce match a été supprimée.</p>'}
       </div>`;
@@ -595,6 +607,16 @@ async function viewMatches() {
     const y = main.scrollTop; viewMatches(); main.scrollTop = y;
   });
   $$('[data-reveal]').forEach((b) => b.onclick = () => api.call('lib:reveal', b.dataset.reveal));
+  $$('[data-playfile]').forEach((b) => b.onclick = () => api.call('lib:play', b.dataset.playfile));
+  $$('[data-watch]').forEach((b) => b.onclick = async () => {
+    const m = state.matches.find((x) => x.id === b.dataset.watch);
+    if (!m) return;
+    if (m.movie && !b.dataset.cs2) return api.call('lib:play', m.movie);
+    toast('Ouverture de CS2 via Steam : le match démarre dans une minute environ.', 'ok');
+    b.disabled = true;
+    await act(() => api.call('cs2:watch', m.id));
+    b.disabled = false;
+  });
   const mv = $('#mvideo');
   if (mv) {
     mv.onended = () => {

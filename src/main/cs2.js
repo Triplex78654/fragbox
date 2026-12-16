@@ -512,6 +512,52 @@ function connectConsole(port, timeoutMs = 240000) {
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Ouvre la démo d'un match dans CS2 (lancé par Steam) et renvoie la console du jeu.
+async function openDemo(m, root, why = '') {
+  const destDir = path.join(root, 'game', 'csgo', 'fragbox');
+  fs.mkdirSync(destDir, { recursive: true });
+  fs.copyFileSync(m.demoPath, path.join(destDir, `${m.id}.dem`));
+  const port = 2121;
+  // CS2 doit être lancé par Steam, sinon il refuse de démarrer (« Failed to connect with local Steam Client process »).
+  let sock = await tryConsole(port);
+  if (sock) {
+    log('CS2 est déjà ouvert : chargement de la démo…');
+    sock.write(`playdemo fragbox/${m.id}\n`);
+    return sock;
+  }
+  if (await cs2Running()) throw new Error('Ferme CS2, puis relance : Fragbox doit ouvrir le jeu lui-même pour le piloter.');
+  const steamExe = await findSteamExe();
+  log(`Ouverture de CS2 via Steam${why ? ` (${why})` : ''}…`);
+  const game = spawn(steamExe, ['-applaunch', '730', '-netconport', String(port), '-novid', '-console', '+playdemo', `fragbox/${m.id}`], { detached: true, stdio: 'ignore' });
+  game.unref();
+  sock = await connectConsole(port);
+  log('CS2 est ouvert. Chargement de la démo…');
+  return sock;
+}
+
+// Regarder le match entier dans CS2, à la place du joueur.
+async function watchDemo(matchId) {
+  const m = listMatches().find((x) => x.id === matchId);
+  if (!m) throw new Error('Match introuvable.');
+  if (!m.demoPath || !fs.existsSync(m.demoPath)) throw new Error('La démo de ce match a été supprimée : impossible de le revoir.');
+  const { root } = await findCs2();
+  const sock = await openDemo(m, root, 'revoir le match');
+  const s = settings.load();
+  await wait(20000);
+  if (s.steam.steamId64) sock.write(`spec_player_by_accountid ${(BigInt(s.steam.steamId64) - 76561197960265728n).toString()}\nspec_mode 4\n`);
+  sock.end();
+  return true;
+}
+
+// Image de la carte pour chaque match.
+async function withMapImages(list) {
+  let root = null;
+  try { ({ root } = await findCs2()); } catch { /* CS2 absent */ }
+  const { mapImage } = require('./mapImages');
+  return list.map((m) => ({ ...m, mapImage: mapImage(m.map, root) }));
+}
+
+
 // Filme dans CS2 les kills choisis : un clip par passage, et en option une vidéo qui les enchaîne.
 async function recordKills(matchId, recorder, { ticks, combine = false } = {}) {
   const m = listMatches().find((x) => x.id === matchId);
@@ -523,24 +569,7 @@ async function recordKills(matchId, recorder, { ticks, combine = false } = {}) {
   const { root } = await findCs2();
 
   const destDir = path.join(root, 'game', 'csgo', 'fragbox');
-  fs.mkdirSync(destDir, { recursive: true });
-  fs.copyFileSync(m.demoPath, path.join(destDir, `${m.id}.dem`));
-
-  const port = 2121;
-  // CS2 doit être lancé par Steam, sinon il refuse de démarrer (« Failed to connect with local Steam Client process »).
-  let sock = await tryConsole(port);
-  if (sock) {
-    log('CS2 est déjà ouvert : chargement de la démo…');
-    sock.write(`playdemo fragbox/${m.id}\n`);
-  } else {
-    if (await cs2Running()) throw new Error('Ferme CS2, puis relance le tournage : Fragbox doit ouvrir le jeu lui-même pour le piloter.');
-    const steamExe = await findSteamExe();
-    log(`Ouverture de CS2 via Steam (${segs.length} passage${segs.length > 1 ? 's' : ''} à filmer)…`);
-    const game = spawn(steamExe, ['-applaunch', '730', '-netconport', String(port), '-novid', '-console', '+playdemo', `fragbox/${m.id}`], { detached: true, stdio: 'ignore' });
-    game.unref();
-    sock = await connectConsole(port);
-    log('CS2 est ouvert. Chargement de la démo…');
-  }
+  const sock = await openDemo(m, root, `${segs.length} passage${segs.length > 1 ? 's' : ''} à filmer`);
   const send = (cmd) => sock.write(`${cmd}\n`);
   await wait(25000);
   await recorder.start();
@@ -608,7 +637,7 @@ function forgetFile(file) {
   }
 }
 
-module.exports = { forgetFile,
+module.exports = { forgetFile, watchDemo, withMapImages,
   events, decodeShareCode, fetchNewShareCodes, syncMatches, processDemoFile, analyzeDemo,
   listMatches, recordKills, connectBot, disconnectBot, setGuardAsker, findCs2,
   startAuto, importReplays, detectSteamAccount
