@@ -16,12 +16,16 @@ async fn get(path: &str, key: &str) -> Result<Value> {
     if status.as_u16() == 401 || status.as_u16() == 403 { return Err(anyhow!("Leetify refuse la clé API : vérifie-la dans Réglages → Comptes.")); }
     if status.as_u16() == 429 { return Err(anyhow!("Leetify limite le nombre de demandes : réessaie dans une minute.")); }
     if !status.is_success() { return Err(anyhow!("Leetify a répondu {status}.")); }
-    Ok(r.json().await?)
+    // Certaines réponses (comme la vérification de clé) n'ont pas de contenu JSON.
+    let text = r.text().await.unwrap_or_default();
+    Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
 }
 
 /// Vérifie une clé avant de l'enregistrer.
 pub async fn validate(key: &str) -> Result<Value> {
-    let key = key.trim();
+    // Nettoie ce qui vient souvent avec un copier-coller : espaces, retours à la ligne, guillemets, « Bearer ».
+    let cleaned: String = key.trim().trim_start_matches("Bearer ").trim_matches(|c: char| c == '"' || c == '\'' || c.is_whitespace()).chars().filter(|c| !c.is_whitespace()).collect();
+    let key = cleaned.as_str();
     if key.is_empty() { return Err(anyhow!("Colle d'abord ta clé API Leetify.")); }
     get("/api-key/validate", key).await?;
     settings::save(json!({ "leetifyKey": key }));

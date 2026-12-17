@@ -1,5 +1,7 @@
 //! Son du PC (écouteurs, haut-parleurs) sans « Mixage stéréo » : capture WASAPI en boucle,
-//! envoyée à FFmpeg en PCM 48 kHz stéréo par un tube nommé.
+//! envoyée à FFmpeg en PCM 48 kHz stéréo par une connexion locale (127.0.0.1). Les tubes nommés de Windows
+//! se refermaient dès que FFmpeg redémarrait (« No such file or directory ») : la connexion locale accepte
+//! FFmpeg autant de fois qu'il le faut.
 use anyhow::Result;
 
 pub const LOOPBACK: &str = "__loopback__";
@@ -11,15 +13,15 @@ mod imp {
     use once_cell::sync::Lazy;
     use std::sync::{mpsc, Mutex};
     use tokio::io::AsyncWriteExt;
-    use tokio::net::windows::named_pipe::ServerOptions;
 
     struct Cap { stop: Option<mpsc::Sender<()>>, counter: u32 }
     static CAP: Lazy<Mutex<Cap>> = Lazy::new(|| Mutex::new(Cap { stop: None, counter: 0 }));
 
     pub async fn open_pipe() -> Result<String> {
         close_pipe();
-        let name = { let mut c = CAP.lock().unwrap(); c.counter += 1; format!(r"\\.\pipe\fragbox-son-{}-{}", std::process::id(), c.counter) };
-        let server = ServerOptions::new().first_pipe_instance(true).create(&name)?;
+        CAP.lock().unwrap().counter += 1;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+        let name = format!("tcp://127.0.0.1:{}", listener.local_addr()?.port());
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         // Fil de capture : cpal ouvre la sortie par défaut en mode « loopback ».
@@ -61,18 +63,22 @@ mod imp {
         CAP.lock().unwrap().stop = Some(stop_tx);
         // Écrit le son dans le tube dès que FFmpeg s'y connecte. Silence si rien ne joue.
         tokio::spawn(async move {
-            let mut server = server;
-            if server.connect().await.is_err() { return; }
             let mut rx = rx;
-            let mut last = std::time::Instant::now();
-            loop {
-                match tokio::time::timeout(std::time::Duration::from_millis(20), rx.recv()).await {
-                    Ok(Some(buf)) => { last = std::time::Instant::now(); if server.write_all(&buf).await.is_err() { break; } }
-                    Ok(None) => break,
-                    Err(_) => {
-                        // WASAPI ne donne rien quand aucun son ne sort : on comble avec du silence.
-                        let gap = last.elapsed().as_secs_f64();
-                        if gap >= 0.02 { let frames = (gap * 48000.0) as usize; last = std::time::Instant::now(); if server.write_all(&vec![0u8; frames * 8]).await.is_err() { break; } }
+            // Une connexion à la fois ; si FFmpeg se reconnecte, on reprend avec la nouvelle.
+            'accept: loop {
+                let Ok(Ok((mut sock, _))) = tokio::time::timeout(std::time::Duration::from_secs(600), listener.accept()).await else { return };
+                let _ = sock.set_nodelay(true);
+                while rx.try_recv().is_ok() {} // jette le son accumulé avant la connexion
+                let mut last = std::time::Instant::now();
+                loop {
+                    match tokio::time::timeout(std::time::Duration::from_millis(20), rx.recv()).await {
+                        Ok(Some(buf)) => { last = std::time::Instant::now(); if sock.write_all(&buf).await.is_err() { continue 'accept; } }
+                        Ok(None) => return,
+                        Err(_) => {
+                            // WASAPI ne donne rien quand aucun son ne sort : on comble avec du silence.
+                            let gap = last.elapsed().as_secs_f64();
+                            if gap >= 0.02 { let frames = (gap * 48000.0) as usize; last = std::time::Instant::now(); if sock.write_all(&vec![0u8; frames * 8]).await.is_err() { continue 'accept; } }
+                        }
                     }
                 }
             }

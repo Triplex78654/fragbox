@@ -320,3 +320,28 @@ pub fn watch_games() {
         std::thread::sleep(Duration::from_secs(5));
     });
 }
+
+/// Enregistre un clip filmé dans le replay 3D de Fragbox (vidéo WebM envoyée par l'interface), converti en MP4.
+pub async fn import_3d(b64: &str, meta: Value) -> Result<String> {
+    use base64::Engine;
+    let data = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|e| anyhow!("Vidéo 3D illisible : {e}"))?;
+    if data.len() < 1000 { return Err(anyhow!("La vidéo 3D est vide.")); }
+    let s = settings::load();
+    let out_dir = PathBuf::from(ctx::s(&s, "clipsDir")).join("Counter-Strike 2");
+    std::fs::create_dir_all(&out_dir)?;
+    let stamp = chrono::Utc::now();
+    let out = out_dir.join(format!("Counter-Strike 2 3D {}.mp4", chrono::Local::now().format("%Y-%m-%d %H-%M-%S")));
+    let tmp = std::env::temp_dir().join(format!("fragbox-3d-{}.webm", stamp.timestamp_millis()));
+    std::fs::write(&tmp, &data)?;
+    let r = ffmpeg::run(&ffmpeg::args(["-i".to_string(), tmp.to_string_lossy().into(), "-c:v".into(), "libx264".into(), "-preset".into(), "veryfast".into(),
+        "-crf".into(), "18".into(), "-pix_fmt".into(), "yuv420p".into(), "-r".into(), "60".into(), "-movflags".into(), "+faststart".into(), "-an".into(), out.to_string_lossy().into()])).await;
+    std::fs::remove_file(&tmp).ok();
+    r?;
+    let mut info = json!({ "game": "Counter-Strike 2", "source": "3d", "kind": "3D", "createdAt": stamp.to_rfc3339_opts(chrono::SecondsFormat::Millis, true) });
+    if let (Some(a), Value::Object(m)) = (info.as_object_mut(), meta) { for (k, v) in m { a.insert(k, v); } }
+    std::fs::write(out.with_extension("json"), serde_json::to_string_pretty(&info)?)?;
+    let mut ev = info.clone();
+    ev["file"] = json!(out.to_string_lossy());
+    ctx::emit("rec:clip", ev);
+    Ok(out.to_string_lossy().into())
+}

@@ -62,6 +62,13 @@ pub fn load() -> Value {
         v["gameAudioDevice"] = json!("__loopback__");
         if let Ok(t) = serde_json::to_string_pretty(&v) { std::fs::write(file(), t).ok(); }
     }
+    // Une ancienne version repassait en capture « compatible » (gdigrab, incapable de filmer les jeux) quand le son
+    // du PC faisait planter l'enregistrement. Ce bug est corrigé : on revient une fois à la capture rapide.
+    if v["captureReset1"].as_bool() != Some(true) {
+        v["captureMethod"] = json!("ddagrab");
+        v["captureReset1"] = json!(true);
+        if let Ok(t) = serde_json::to_string_pretty(&v) { std::fs::write(file(), t).ok(); }
+    }
     *c = Some(v.clone());
     v
 }

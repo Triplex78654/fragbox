@@ -498,7 +498,8 @@ function matchDetail(m) {
         <div><h3>La vidéo de ce match n'est pas encore créée</h3>
         <p>Fragbox ouvre CS2, rejoue la démo à la première personne et filme ${choosing ? 'les kills que tu coches' : `tes ${m.kills} kills`}. Compte environ ${Math.max(1, Math.round(((choosing ? sel.size : m.kills) * 12 + 40) / 60))} min, sans toucher au PC.</p></div>
         <div class="actions">
-          <button class="btn primary" data-record="${esc(m.id)}" ${m.demoPath ? '' : 'disabled'}>Créer la vidéo de mes kills</button>
+          <button class="btn primary" data-render3d="${esc(m.id)}" ${m.demoPath ? '' : 'disabled'}>Créer mes clips en 3D (sans CS2)</button>
+          <button class="btn" data-record="${esc(m.id)}" ${m.demoPath ? '' : 'disabled'}>Filmer dans CS2</button>
           <button class="btn" data-choose="${esc(m.id)}">${choosing ? 'Prendre tous mes kills' : 'Choisir les kills'}</button>
           ${m.demoPath ? `<button class="btn" data-watch="${esc(m.id)}">Revoir le match en 2D</button><button class="btn" data-watch="${esc(m.id)}" data-cs2="1">Regarder dans CS2</button>` : ''}
         </div>
@@ -538,7 +539,7 @@ function matchDetail(m) {
         <span class="card-title">Manche ${c.round || ''}</span></button>`; }).join('')}</div>` : ''}
     <div class="kr-head"><h3 class="mh">Tes kills, manche par manche</h3>${clips.length ? `<button class="btn small" data-choose="${esc(m.id)}">${choosing ? 'Annuler' : 'Filmer d\'autres kills'}</button>` : ''}</div>
     ${rows ? `<div class="krounds">${rows}</div>` : '<p class="sub">Aucun kill trouvé dans ce match.</p>'}
-    ${choosing && clips.length ? `<div class="make-bar"><span><b>${sel.size}</b> kill${sel.size > 1 ? 's' : ''} choisi${sel.size > 1 ? 's' : ''}</span><span class="spacer"></span><button class="btn primary" data-record="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'}>Filmer ces kills</button></div>` : ''}
+    ${choosing && clips.length ? `<div class="make-bar"><span><b>${sel.size}</b> kill${sel.size > 1 ? 's' : ''} choisi${sel.size > 1 ? 's' : ''}</span><span class="spacer"></span><button class="btn" data-render3d="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'} title="Filmé dans la carte 3D de Fragbox, sans lancer CS2">Créer en 3D (sans CS2)</button><button class="btn primary" data-record="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'}>Filmer dans CS2</button></div>` : ''}
   </div>`;
 }
 
@@ -680,6 +681,7 @@ function bindMatchActions() {
     await act(() => api.call('cs2:sync'), (r) => (r.length ? `${r.length} match(s) ajouté(s).` : 'Tout est à jour.'));
     await loadMatches(); rerender();
   };
+  $$('[data-render3d]').forEach((b) => b.onclick = () => { const m = state.matches.find((x) => x.id === b.dataset.render3d); render3DClips(m, [...selOf(m)]); });
   $$('[data-record]').forEach((b) => b.onclick = async () => {
     const id = b.dataset.record;
     const m = state.matches.find((x) => x.id === id);
@@ -707,6 +709,64 @@ function weaponIco(raw, pretty) {
 // Ordre du jeu : arme, no-scope, fumée, mur, tête ; aveuglé et en l'air avant l'arme.
 function killIcons(k) {
   return `${k.blind ? ico('blind_kill', 'Tireur aveuglé') : ''}${k.air || k.inair ? ico('inairkill', 'En l\'air') : ''}${weaponIco(k.wr || k.weaponRaw, k.w || k.weapon)}${k.ns || k.noscope ? ico('noscope', 'No-scope') : ''}${k.smoke ? ico('smoke_kill', 'À travers la fumée') : ''}${k.wall || k.wallbang ? ico('penetrate', 'À travers un mur') : ''}${k.hs || k.headshot ? ico('icon_headshot', 'Tir à la tête') : ''}`;
+}
+
+// ---------- Clips filmés dans la carte 3D de Fragbox (sans lancer CS2) ----------
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const blobToB64 = (blob) => new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result).split(',')[1] || ''); f.onerror = rej; f.readAsDataURL(blob); });
+
+async function render3DClips(m, ticks) {
+  const T = [...ticks].sort((a, b) => a - b);
+  if (!T.length) return toast('Choisis au moins un kill.', 'err');
+  if (typeof MediaRecorder === 'undefined') return toast("L'enregistrement vidéo n'est pas disponible sur ce PC.", 'err');
+  await openReplay(m.id);
+  if (!rp) return;
+  rp.mode = '3d'; rp.playing = false; viewReplay();
+  const t0 = Date.now();
+  while (!(w3 && w3.ready)) {
+    if (state.view !== 'replay') return;
+    if ($('.radar-box .empty, .radar-box .prep3d') && Date.now() - t0 > 2500) return toast("Prépare d'abord la carte 3D de ce match (bouton dans la vue 3D), puis relance.", 'err');
+    if (Date.now() - t0 > 240000) return toast("La carte 3D n'a pas pu se charger.", 'err');
+    await sleep(300);
+  }
+  const d = rp.data, tr = d.tickrate;
+  // Les kills à moins de 7 secondes d'écart vont dans le même clip.
+  const segs = [];
+  for (const t of T) { const last = segs[segs.length - 1]; if (last && t - last.b < 7 * tr) { last.b = t; last.ticks.push(t); } else segs.push({ a: t, b: t, ticks: [t] }); }
+  const banner = document.createElement('div'); banner.className = 'render-banner'; banner.setAttribute('role', 'status'); document.body.appendChild(banner);
+  const r = w3.renderer; const oldSize = r.getSize(new THREE.Vector2()); const oldPR = r.getPixelRatio();
+  r.setPixelRatio(1); r.setSize(1920, 1080, false); w3.camera.aspect = 16 / 9; w3.camera.updateProjectionMatrix();
+  w3.chosen = w3.follow = d.me; const sel = $('#camSel'); if (sel) sel.value = String(d.me);
+  let made = 0;
+  try {
+    for (const [i, sg] of segs.entries()) {
+      const ri = d.rounds.findIndex((x) => sg.a >= x.start && sg.a <= x.end); if (ri < 0) continue;
+      banner.textContent = `Tournage en 3D : clip ${i + 1} sur ${segs.length}… Garde Fragbox ouvert au premier plan.`;
+      rp.round = ri; rp.speed = 1; rp.tick = Math.max(d.rounds[ri].start, sg.a - 5 * tr); rp.playing = false;
+      drawReplay(); await sleep(600); // la caméra se place
+      const end = Math.min(d.rounds[ri].end, sg.b + 2.5 * tr);
+      const stream = r.domElement.captureStream(60);
+      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
+      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 16e6 });
+      const chunks = []; rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      const stopped = new Promise((res) => { rec.onstop = res; });
+      rec.start(1000); rp.playing = true;
+      while (rp.tick < end && rp.round === ri && state.view === 'replay') await sleep(40);
+      rp.playing = false; rec.stop(); await stopped;
+      if (state.view !== 'replay') break;
+      banner.textContent = `Enregistrement du clip ${i + 1}…`;
+      const n = sg.ticks.length;
+      await api.call('clip:import3d', await blobToB64(new Blob(chunks, { type: 'video/webm' })), {
+        title: `${n === 1 ? 'Kill' : n === 5 ? 'Ace' : `${n}K`} en 3D, ${m.map}`, tag: n === 1 ? 'Kill' : n === 5 ? 'Ace' : `${n}K`, map: m.map, round: ri + 1, kills: n, matchId: m.id, ticks: sg.ticks
+      });
+      made++;
+    }
+  } catch (e) { toast(e.message || String(e), 'err'); }
+  finally {
+    banner.remove();
+    if (w3) { r.setPixelRatio(oldPR); r.setSize(oldSize.x, oldSize.y, false); w3.camera.aspect = oldSize.x / Math.max(1, oldSize.y); w3.camera.updateProjectionMatrix(); }
+  }
+  if (made) { toast(`${made} clip${made > 1 ? 's' : ''} 3D ajouté${made > 1 ? 's' : ''} à ta bibliothèque.`); await loadClips(); }
 }
 
 // ---------- Replay 2D d'un match (sans lancer le jeu) ----------
@@ -1655,7 +1715,7 @@ async function viewSettings() {
       <div class="acc"><div class="acc-head"><b>Leetify</b>${s.leetifyKey ? '<span class="acc-state on">Relié</span>' : '<span class="acc-state off">Pas relié</span>'}</div>
         <p class="sub">Les stats de tous tes matchs analysés par Leetify (note, ADR, aim…), sans télécharger les démos. Clé gratuite : connecte-toi sur leetify.com avec Steam, puis <a href="#" data-ext="https://leetify.com/app/developer">leetify.com/app/developer</a>.</p>
         ${s.leetifyKey ? `<div class="actions"><button class="btn primary" type="button" id="ltSync">Importer mes matchs</button><button class="btn" type="button" id="ltForget">Retirer la clé</button></div>`
-          : `<label class="field">Clé API Leetify<input type="password" id="ltKey" autocomplete="off" placeholder="Colle ta clé ici"></label><div class="actions"><button class="btn primary" type="button" id="ltSave">Vérifier et enregistrer</button></div>`}</div>
+          : `<label class="field">Clé API Leetify<input type="text" id="ltKey" autocomplete="off" spellcheck="false" placeholder="Colle ta clé ici (Ctrl+V)"></label><div class="actions"><button class="btn primary" type="button" id="ltSave">Vérifier et enregistrer</button></div>`}</div>
       <div class="acc"><div class="acc-head"><b>Discord</b>${linked(!!s.discordWebhook)}</div>
         <p class="sub">Envoie tes clips dans un salon de ton serveur en un clic.</p>
         <div class="actions"><button class="btn" type="button" data-scroll="share">Configurer</button></div></div>

@@ -117,6 +117,7 @@ async fn dispatch(app: &AppHandle, ch: &str, a: &[Value]) -> anyhow::Result<Valu
             out.push("libx264".into());
             json!(out)
         }
+        "clip:import3d" => json!(recorder::import_3d(&arg_s(a, 0), arg(a, 1)).await?),
         "lib:list" => {
             let items = library::list();
             let missing: Vec<Value> = items.iter().filter(|i| !Path::new(&ctx::s(i, "thumb")).exists() || ctx::n(i, "duration") <= 0.0).cloned().collect();

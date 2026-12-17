@@ -530,3 +530,4 @@ button.record:hover { background: #22262E; }
 .launchers { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .pill-l { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line-2); font-size: 12px; color: var(--faint); }
 .pill-l.on { color: var(--text); border-color: var(--ok); }
+.render-banner { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 50; padding: 12px 18px; border-radius: 10px; background: var(--accent); color: #14161B; font-weight: 700; box-shadow: 0 8px 30px rgba(0,0,0,.4); }
