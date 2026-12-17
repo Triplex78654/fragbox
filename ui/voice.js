@@ -1,7 +1,17 @@
 (function () {
-// Commande vocale hors ligne : Vosk écoute le micro et ne reconnaît que quelques phrases.
-const PHRASES = ['clip ça', 'clippe ça', 'clipe ça', 'clip', 'enregistre ça', 'garde ça', '[unk]'];
-const TRIGGER = /\b(clip|clippe|clipe|enregistre|garde)\b/;
+// Commande vocale hors ligne : Vosk transcrit librement ce qu'il entend, et on ne déclenche que si
+// la phrase « clip ça » est reconnue avec une bonne confiance. (Une liste fermée de phrases forçait
+// Vosk à ramener n'importe quel bruit ou n'importe quelle parole sur « clip », d'où des clips tout seuls.)
+const CLIP = new Set(['clip', 'clips', 'clipe', 'clippe', 'clipper', 'clippé', 'clipé']);
+const CA = new Set(['ça', 'ca', 'sa']);
+const MIN_CONF = 0.8;
+function isCommand(words) {
+  for (let i = 0; i + 1 < words.length; i++) {
+    const a = words[i], b = words[i + 1];
+    if (CLIP.has(a.word) && CA.has(b.word) && a.conf >= MIN_CONF && b.conf >= MIN_CONF) return true;
+  }
+  return false;
+}
 
 let ctx = null; let stream = null; let model = null; let recognizer = null; let node = null;
 let last = 0;
@@ -16,11 +26,13 @@ async function startVoice({ url, onState, onCommand }) {
     audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 }
   });
   ctx = new AudioContext();
-  recognizer = new model.KaldiRecognizer(ctx.sampleRate, JSON.stringify(PHRASES));
+  recognizer = new model.KaldiRecognizer(ctx.sampleRate);
+  recognizer.setWords(true);
   recognizer.on('result', (msg) => {
     const text = (msg.result?.text || '').toLowerCase();
-    if (!text || text === '[unk]') return;
-    if (TRIGGER.test(text) && Date.now() - last > 3000) {
+    const words = (msg.result?.result || []).map((w) => ({ word: String(w.word || '').toLowerCase(), conf: +w.conf || 0 }));
+    if (!text || !words.length) return;
+    if (isCommand(words) && Date.now() - last > 3000) {
       last = Date.now();
       onState(`Entendu : « ${text} »`, 'heard');
       setTimeout(() => onState('À l\'écoute : dis « clip ça »', 'on'), 2500);
