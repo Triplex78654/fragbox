@@ -98,6 +98,41 @@ pub async fn build(map: &str, root: &Path, textures: bool, progress: impl Fn(Val
         let first = glbs.first().ok_or_else(|| anyhow!("L'outil n'a produit aucun fichier 3D."))?;
         std::fs::rename(first, &file)?;
     }
+    if !agents_ready() {
+        progress(json!({ "step": "map", "p": null, "text": "Extraction des modèles CT et T…" }));
+        if let Err(e) = build_agents(root).await { ctx::log(&format!("Modèles CT/T : {e}")); }
+    }
     progress(json!({ "step": "done", "p": 1, "text": "Carte 3D prête." }));
     Ok(status(map))
+}
+
+/// Vrais modèles des joueurs (SAS côté CT, Phoenix côté T), tirés de pak01_dir.vpk.
+const AGENTS: [(&str, &str); 2] = [("ct", "characters/models/ctm_sas/ctm_sas.vmdl_c"), ("t", "characters/models/tm_phoenix/tm_phoenix.vmdl_c")];
+fn agent_path(k: &str) -> PathBuf { maps_dir().join("agents").join(k).join(format!("{k}.glb")) }
+pub fn agents_ready() -> bool { AGENTS.iter().all(|(k, _)| agent_path(k).exists()) }
+pub fn agents_status() -> Value { json!({ "ready": agents_ready(), "toolReady": find_tool().is_some() }) }
+
+pub async fn build_agents(root: &Path) -> Result<Value> {
+    let exe = find_tool().ok_or_else(|| anyhow!("Source 2 Viewer n'est pas encore installé."))?;
+    let pak = root.join("game/csgo/pak01_dir.vpk");
+    for (k, model) in AGENTS {
+        let file = agent_path(k);
+        if file.exists() { continue; }
+        let dir = file.parent().unwrap().to_path_buf();
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir)?;
+        let mut cmd = tokio::process::Command::new(&exe);
+        ctx::hidden(&mut cmd);
+        let out = cmd.args(["-i", &pak.to_string_lossy(), "-f", model, "-o", &file.to_string_lossy(), "--gltf_export_format", "glb", "--gltf_textures_adapt", "--game", &root.join("game/csgo").to_string_lossy()])
+            .current_dir(&dir).stdout(Stdio::piped()).stderr(Stdio::piped()).output().await?;
+        if !file.exists() {
+            let mut glbs: Vec<PathBuf> = std::fs::read_dir(&dir)?.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x == "glb").unwrap_or(false)).collect();
+            glbs.sort_by_key(|p| std::cmp::Reverse(std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)));
+            match glbs.first() {
+                Some(g) => std::fs::rename(g, &file)?,
+                None => return Err(anyhow!("Modèle {k} non extrait : {}", String::from_utf8_lossy(&out.stderr).chars().rev().take(300).collect::<String>().chars().rev().collect::<String>())),
+            }
+        }
+    }
+    Ok(agents_status())
 }

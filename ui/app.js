@@ -1004,8 +1004,9 @@ async function open3D() {
     const dead = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.08, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffffff }));
     dead.rotation.x = Math.PI / 2; dead.visible = false;
     scene.add(grp, dead);
-    w3.players.push({ grp, mat, dead });
+    w3.players.push({ grp, mat, dead, label, capsule: [body, head, nose], agents: {} });
   }
+  loadAgents();
 
   const loader = new THREE.GLTFLoader();
   const code = String(rp.data.mapCode || '').startsWith('de_') ? rp.data.mapCode : st.file.split(/[\\/]/).pop().replace('.glb', '');
@@ -1034,6 +1035,59 @@ async function open3D() {
     if (p0) { const v = v3(p0.x, p0.y, p0.z); camera.position.set(v.x + 15, v.y + 25, v.z + 15); controls.target.copy(v); }
   }, (e) => { const l = $('#load3d'); if (l && e.total) l.textContent = `Chargement de la carte 3D… ${Math.round((e.loaded / e.total) * 100)} %`; },
   (err) => { const l = $('#load3d'); if (l) l.textContent = `La carte 3D n'a pas pu être chargée : ${err.message || err}`; });
+}
+
+// Vrais modèles CT (SAS) et T (Phoenix) extraits de CS2 ; à défaut, les silhouettes simples restent.
+async function loadAgents() {
+  try {
+    let st = await api.call('map3d:agentsStatus');
+    if (!st.ready && st.toolReady) st = await api.call('map3d:agents').catch(() => st);
+    if (!st.ready || !w3) return;
+    const loader = new THREE.GLTFLoader();
+    const load = (k) => new Promise((ok, ko) => loader.load(window.fragbox.proto(`maps3d/agents/${k}/${k}.glb`), ok, undefined, ko));
+    const [ct, t] = await Promise.all([load('ct'), load('t')]);
+    if (!w3) return;
+    const prep = (g) => {
+      const root = g.scene;
+      root.traverse((o) => { if (o.isLight) o.visible = false; if (o.isMesh) { for (const m of [].concat(o.material)) { m.vertexColors = false; m.side = THREE.DoubleSide; } o.frustumCulled = false; } });
+      relaxArms(root);
+      // Taille d'un joueur (~1,83 m), pieds au sol.
+      const box = new THREE.Box3().setFromObject(root);
+      const h = box.max.y - box.min.y;
+      if (h > 0) root.scale.setScalar(1.83 / h);
+      const box2 = new THREE.Box3().setFromObject(root);
+      root.position.y -= box2.min.y;
+      const wrap = new THREE.Group(); wrap.add(root); return wrap;
+    };
+    const base = { 3: prep(ct), 2: prep(t) };
+    const clone = THREE.SkeletonUtils ? (o) => THREE.SkeletonUtils.clone(o) : (o) => o.clone(true);
+    for (const P of w3.players) {
+      for (const team of [2, 3]) { const m = clone(base[team]); m.visible = false; P.grp.add(m); P.agents[team] = m; }
+      P.capsule.forEach((c) => (c.visible = false));
+      P.real = true;
+    }
+  } catch (e) { console.warn('Modèles CT/T indisponibles', e); }
+}
+
+// Le modèle sort en pose « T » : on baisse les bras le long du corps.
+function relaxArms(root) {
+  root.updateMatrixWorld(true);
+  const bones = []; root.traverse((o) => { if (o.isBone) bones.push(o); });
+  const upper = bones.filter((b) => /arm_upper|upperarm|upper_arm/i.test(b.name) && !/twist|helper|fix/i.test(b.name));
+  for (const b of upper) {
+    const child = b.children.find((c) => c.isBone && !/twist|helper|fix/i.test(c.name)) || b.children.find((c) => c.isBone);
+    if (!child) continue;
+    const p0 = new THREE.Vector3().setFromMatrixPosition(b.matrixWorld);
+    const p1 = new THREE.Vector3().setFromMatrixPosition(child.matrixWorld);
+    const cur = p1.sub(p0).normalize();
+    if (cur.y < -0.6) continue; // déjà le long du corps
+    const want = new THREE.Vector3(cur.x * 0.25, -1, cur.z * 0.25 + 0.15).normalize();
+    const qWorld = new THREE.Quaternion().setFromUnitVectors(cur, want);
+    const bWorld = new THREE.Quaternion(); b.getWorldQuaternion(bWorld);
+    const pWorld = new THREE.Quaternion(); if (b.parent) b.parent.getWorldQuaternion(pWorld);
+    b.quaternion.copy(pWorld.invert().multiply(qWorld).multiply(bWorld));
+    root.updateMatrixWorld(true);
+  }
 }
 
 function close3D() {
@@ -1135,7 +1189,13 @@ function draw3D(t) {
     }
     if (next !== w3.follow) { w3.follow = next; const sel = $('#camSel'); if (sel) sel.value = String(next); }
   }
-  w3.players.forEach((P, i) => { if (P.grp.visible) P.grp.children.forEach((c) => (c.visible = !(w3.mode === 'fp' && i === w3.follow && w3.chosen >= 0))); });
+  w3.players.forEach((P, i) => {
+    const hide = w3.mode === 'fp' && i === w3.follow && w3.chosen >= 0;
+    const team = now[i] && now[i].team;
+    P.label.visible = !hide;
+    if (P.real) { P.agents[2].visible = !hide && team !== 3; P.agents[3].visible = !hide && team === 3; }
+    else P.capsule.forEach((c) => (c.visible = !hide));
+  });
   const f = w3.follow >= 0 && w3.chosen >= 0 ? now[w3.follow] : null;
   if (f && isAlive(w3.follow)) {
     const head = v3(f.x, f.y, (f.z || 0) + 64);

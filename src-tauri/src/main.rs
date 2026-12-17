@@ -144,6 +144,8 @@ async fn dispatch(app: &AppHandle, ch: &str, a: &[Value]) -> anyhow::Result<Valu
         "cs2:refreshRanks" => steam::refresh_ranks().await?,
         "cs2:icons" => cs2::kill_icons().unwrap_or(Value::Null),
         "map3d:status" => map3d::status(&arg_s(a, 0)),
+        "map3d:agentsStatus" => map3d::agents_status(),
+        "map3d:agents" => map3d::build_agents(&cs2::find_cs2()?).await?,
         "map3d:build" => {
             let root = cs2::find_cs2()?;
             let textures = arg(a, 1)["textures"].as_bool().unwrap_or(true);
