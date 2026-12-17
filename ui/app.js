@@ -452,13 +452,13 @@ function remoteRow(m) {
     <div class="mrow-top">
     <div class="map-tile ${esc(m.result || '')}"><span aria-hidden="true">CS2</span></div>
     <div class="mrow-head">
-      <span class="mrow-title"><b id="m-${esc(m.id)}">${m.expired ? 'Démo expirée' : 'Pas encore téléchargé'}</b><span class="sub">${esc(m.playedAt ? fmtWhen(m.playedAt) : 'Date inconnue')}</span></span>
+      <span class="mrow-title"><b id="m-${esc(m.id)}">Match CS2</b><span class="sub">${m.expired ? 'Démo expirée chez Valve' : busy ? esc(busy) : esc(m.playedAt ? fmtWhen(m.playedAt) : 'En attente de récupération')}</span></span>
       ${m.result ? `<span class="result ${esc(m.result)}">${resultLabel(m)}<b>${m.roundsWon} – ${m.roundsLost}</b></span>` : '<span></span>'}
       ${m.kills != null ? `<span class="kda"><b>${m.kills} / ${m.deaths ?? '–'} / ${m.assists ?? '–'}</b><span>K / D / A</span></span>` : '<span></span>'}
       ${hs != null ? `<span class="kda"><b>${hs} %</b><span>à la tête</span></span>` : '<span></span>'}
       <span class="mrow-tags">${m.expired
         ? '<span class="sub">Valve ne garde plus cette démo.</span>'
-        : `<button class="btn small primary" data-fetch="${esc(m.id)}" ${busy ? 'disabled' : ''}>${busy ? esc(busy) : 'Télécharger et analyser'}</button>`}</span>
+        : busy ? '<span class="spinner" aria-hidden="true"></span>' : `<button class="btn small" data-fetch="${esc(m.id)}">Récupérer maintenant</button>`}</span>
       <span></span>
     </div>
     </div>
@@ -1736,12 +1736,13 @@ api.on('cs2:log', (m) => {
   if (el) { el.insertAdjacentHTML('beforeend', `<div>${esc(state.log[state.log.length - 1])}</div>`); el.scrollTop = el.scrollHeight; }
 });
 api.on('cs2:fetch', (p) => {
-  if (!state.fetching?.[p.id]) return;
+  state.fetching = state.fetching || {};
   state.fetching[p.id] = p.text;
-  const b = document.querySelector(`[data-fetch="${CSS.escape(p.id)}"]`); if (b) b.textContent = p.text;
+  if (state.view === 'matches' && !document.activeElement?.matches('input')) viewMatches();
 });
 api.on('cs2:matches', (m) => {
   state.matches = m;
+  if (state.fetching) for (const id of Object.keys(state.fetching)) if (!m.some((x) => x.id === id && x.remote)) delete state.fetching[id];
   if (state.view === 'matches' && !document.activeElement?.matches('input')) viewMatches();
 });
 api.on('cs2:guard', guardBox);

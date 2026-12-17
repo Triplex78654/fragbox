@@ -309,6 +309,17 @@ async fn do_sync(quiet: bool) -> Result<Vec<Value>> {
     }
     ctx::log(format!("{} match(s) dans ta liste mis à jour.", added.len()));
     settings::save(json!({ "steam": { "pendingCodes": [] } }));
+    // Puis on récupère les démos une par une pour que chaque match ait sa fiche complète (carte, stats, kills).
+    // La création des clips, elle, reste à ta demande.
+    if settings::load()["cs2AutoFetch"].as_bool() != Some(false) {
+        let todo: Vec<String> = list_matches().into_iter().filter(|m| m["remote"].as_bool() == Some(true) && m["expired"].as_bool() != Some(true)).map(|m| ctx::s(&m, "id")).collect();
+        let n = todo.len();
+        for (i, id) in todo.into_iter().enumerate() {
+            if recorder::cs2_running() && ctx::b(&settings::load()["steam"], "botIsMain") { ctx::log("CS2 est ouvert : la suite des téléchargements attend la prochaine vérification."); break; }
+            ctx::log(format!("Récupération du match {}/{}…", i + 1, n));
+            if let Err(e) = fetch_match(&id).await { ctx::log(format!("Match {}/{} : {e}", i + 1, n)); }
+        }
+    }
     Ok(added)
 }
 

@@ -431,3 +431,7 @@ button.map-tile:not(:disabled) { cursor: pointer; }
 .mrow.remote { opacity: .92; }
 .mrow.remote .map-tile { display: block; }
 .mrow.remote .mrow-head { cursor: default; }
+
+.spinner { display: inline-block; width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--line-2); border-top-color: var(--accent, #E8B04A); animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
