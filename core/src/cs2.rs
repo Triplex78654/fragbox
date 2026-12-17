@@ -283,9 +283,12 @@ pub async fn sync_matches(quiet: bool) -> Result<Vec<Value>> {
 async fn do_sync(quiet: bool) -> Result<Vec<Value>> {
     let fresh = fetch_new_share_codes().await?;
     let st = settings::load()["steam"].clone();
-    let known: HashSet<String> = list_matches().iter().map(|m| ctx::s(m, "id")).collect();
+    // Les matchs déjà listés sans leurs infos (connexion Steam indisponible la première fois) sont redemandés.
+    let all = list_matches();
+    let incomplete: Vec<String> = all.iter().filter(|m| m["remote"].as_bool() == Some(true) && m.get("playedAt").map(|v| v.is_null()).unwrap_or(true) && m["expired"].as_bool() != Some(true)).map(|m| ctx::s(m, "shareCode")).filter(|c| !c.is_empty()).collect();
+    let known: HashSet<String> = all.iter().filter(|m| !incomplete.contains(&ctx::s(m, "shareCode"))).map(|m| ctx::s(m, "id")).collect();
     let mut codes: Vec<String> = Vec::new();
-    for c in st["pendingCodes"].as_array().cloned().unwrap_or_default().iter().filter_map(|x| x.as_str().map(String::from)).chain(fresh) {
+    for c in incomplete.into_iter().chain(st["pendingCodes"].as_array().cloned().unwrap_or_default().iter().filter_map(|x| x.as_str().map(String::from)).collect::<Vec<_>>()).chain(fresh) {
         if !codes.contains(&c) && !known.contains(&decode_share_code(&c).0) { codes.push(c); }
     }
     if codes.is_empty() { if !quiet { ctx::log("Aucun nouveau match."); } settings::save(json!({ "steam": { "pendingCodes": [] } })); return Ok(vec![]); }
@@ -298,12 +301,13 @@ async fn do_sync(quiet: bool) -> Result<Vec<Value>> {
     let mut added = Vec::new();
     for (code, info) in infos {
         let (match_id, _, _) = decode_share_code(&code);
-        let mut m = json!({ "id": match_id, "shareCode": code, "remote": true, "map": "Match CS2", "addedAt": chrono::Utc::now().to_rfc3339() });
+        let mut m = all.iter().find(|x| ctx::s(x, "id") == match_id && x["remote"].as_bool() == Some(true)).cloned()
+            .unwrap_or_else(|| json!({ "id": match_id, "shareCode": code, "remote": true, "map": "Match CS2", "addedAt": chrono::Utc::now().to_rfc3339() }));
         if let Ok(Value::Object(i)) = info { for (k, v) in i { if !v.is_null() { m[k.as_str()] = v; } } }
         save_match(&m);
         added.push(m);
     }
-    ctx::log(format!("{} match(s) ajouté(s) à ta liste.", added.len()));
+    ctx::log(format!("{} match(s) dans ta liste mis à jour.", added.len()));
     settings::save(json!({ "steam": { "pendingCodes": [] } }));
     Ok(added)
 }

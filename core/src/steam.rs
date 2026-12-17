@@ -129,6 +129,10 @@ async fn access_token() -> Result<(String, String)> {
 // ---------- Coordinateur de CS2 ----------
 
 async fn gc_connect() -> Result<(Connection, GameCoordinator, Option<CMsgGCCStrike15_v2_MatchmakingGC2ClientHello>)> {
+    // Avec ton compte principal, ouvrir CS2 côté serveur te sortirait de ta partie : on attend que tu aies fini.
+    if settings::load()["steam"]["botIsMain"].as_bool() == Some(true) && crate::recorder::cs2_running() {
+        return Err(anyhow!("CS2 est ouvert sur ton compte : la récupération attend que tu quittes le jeu."));
+    }
     let (account, token) = access_token().await?;
     let servers = ServerList::discover().await.map_err(|e| anyhow!("Steam injoignable : {e}"))?;
     let conn = Connection::access(&servers, &account, &token).await.map_err(|e| anyhow!("Connexion Steam impossible : {e}"))?;
