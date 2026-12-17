@@ -1,0 +1,16 @@
+[workspace]
+members = ["core", "src-tauri"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev.package.parser]
+overflow-checks = false
+opt-level = 3
+
+[profile.dev.package.csgoproto]
+opt-level = 3
