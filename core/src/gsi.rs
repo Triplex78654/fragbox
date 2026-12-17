@@ -37,6 +37,9 @@ pub fn install_cfg(csgo_dir: &Path) {
     if std::fs::read_to_string(&f).map(|x| x != body).unwrap_or(true) {
         if std::fs::write(&f, body).is_ok() { ctx::log("Clips automatiques : CS2 est relié à Fragbox (redémarre CS2 s'il est ouvert)."); }
     }
+    if crate::cs2::cs2_exclusive_fullscreen() {
+        ctx::log("Attention : CS2 est en « Plein écran ». Windows ne peut pas filmer ce mode et tes clips montreraient une image figée. Dans CS2 → Paramètres → Vidéo, choisis « Plein écran fenêtré ».");
+    }
 }
 
 #[derive(Default)]

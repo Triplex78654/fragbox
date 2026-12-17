@@ -14,3 +14,6 @@ opt-level = 3
 
 [profile.dev.package.csgoproto]
 opt-level = 3
+
+[patch.crates-io]
+steam-vent = { path = "vendor/steam-vent" }

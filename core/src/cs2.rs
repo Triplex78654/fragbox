@@ -317,7 +317,11 @@ async fn do_sync(quiet: bool) -> Result<Vec<Value>> {
         for (i, id) in todo.into_iter().enumerate() {
             if recorder::cs2_running() && ctx::b(&settings::load()["steam"], "botIsMain") { ctx::log("CS2 est ouvert : la suite des téléchargements attend la prochaine vérification."); break; }
             ctx::log(format!("Récupération du match {}/{}…", i + 1, n));
-            if let Err(e) = fetch_match(&id).await { ctx::log(format!("Match {}/{} : {e}", i + 1, n)); }
+            if let Err(e) = fetch_match(&id).await {
+                ctx::log(format!("Match {}/{} : {e}", i + 1, n));
+                // Inutile d'insister : des connexions refusées à la chaîne peuvent faire bloquer le compte par Steam.
+                if e.to_string().contains("Connexion Steam impossible") { ctx::log("Récupération mise en pause : reconnecte Steam dans Réglages → Comptes."); break; }
+            }
         }
     }
     Ok(added)
@@ -728,3 +732,13 @@ pub async fn import_demo(path: &Path) -> Result<Value> {
 }
 
 pub fn _unused() { let _ = (ffmpeg::path(), library::movies_dir()); }
+
+/// CS2 en plein écran exclusif : la capture d'écran de Windows ne voit qu'une image figée (souvent l'écran titre).
+/// Renvoie vrai si c'est le cas pour ton compte, pour prévenir et proposer de passer en plein écran fenêtré.
+pub fn cs2_exclusive_fullscreen() -> bool {
+    let steam = reg_query("HKCU\\Software\\Valve\\Steam", "SteamPath").replace('/', "\\");
+    let sid: u64 = settings::get_str(&["steam", "steamId64"]).parse().unwrap_or(0);
+    if steam.is_empty() || sid == 0 { return false; }
+    let f = PathBuf::from(steam).join("userdata").join((sid - 76561197960265728).to_string()).join("730/local/cfg/cs2_video.txt");
+    std::fs::read_to_string(f).map(|t| t.lines().any(|l| { let l = l.trim(); l.starts_with("\"setting.fullscreen\"") && l.ends_with("\"1\"") })).unwrap_or(false)
+}
