@@ -120,3 +120,15 @@ pub async fn thumbnail(video: &Path, out: &Path, at: f64) -> Result<PathBuf> {
     ])).await?;
     Ok(out.to_path_buf())
 }
+
+/// Arrête tous les FFmpeg lancés par Fragbox (enregistrement, conversions). Sans ça, un FFmpeg resté ouvert
+/// empêche l'installeur de remplacer ffmpeg.exe pendant une mise à jour.
+pub fn kill_ours() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let p = path().to_string_lossy().replace('\'', "''");
+        let script = format!("Get-Process ffmpeg -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq '{p}' }} | Stop-Process -Force");
+        let _ = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).creation_flags(0x08000000).status();
+    }
+}

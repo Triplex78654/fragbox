@@ -197,6 +197,10 @@ async fn dispatch(app: &AppHandle, ch: &str, a: &[Value]) -> anyhow::Result<Valu
                 let _ = std::process::Command::new("powershell").args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
                     .creation_flags(0x00000008 | 0x00000200 | 0x08000000).spawn();
             }
+            // L'enregistrement et ses FFmpeg doivent être arrêtés, sinon l'installeur ne peut pas remplacer ffmpeg.exe.
+            recorder::stop();
+            tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
+            ffmpeg::kill_ours();
             u.download_and_install(|n, total| { got += n; if let Some(t) = total { update_state("downloading", json!({ "latest": latest, "progress": got as f64 / t as f64 })); } }, || {}).await?;
             update_state("ready", json!({ "progress": 1 }));
             app.restart();
@@ -291,7 +295,7 @@ fn main() {
                 .on_menu_event(|app, e| match e.id().as_ref() {
                     "open" => show_main(app),
                     "clip" => { tauri::async_runtime::spawn(async { clip_now("touche").await; }); }
-                    "quit" => { QUITTING.store(true, Ordering::SeqCst); recorder::stop(); app.exit(0); }
+                    "quit" => { QUITTING.store(true, Ordering::SeqCst); recorder::stop(); std::thread::sleep(std::time::Duration::from_millis(1600)); ffmpeg::kill_ours(); app.exit(0); }
                     _ => {}
                 })
                 .on_tray_icon_event(|t, e| if let TrayIconEvent::Click { button: MouseButton::Left, .. } = e { show_main(t.app_handle()); })
