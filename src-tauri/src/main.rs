@@ -151,6 +151,7 @@ async fn dispatch(app: &AppHandle, ch: &str, a: &[Value]) -> anyhow::Result<Valu
             let textures = arg(a, 1)["textures"].as_bool().unwrap_or(true);
             map3d::build(&arg_s(a, 0), &root, textures, |p| send("map3d:progress", p)).await?
         }
+        "cs2:fetchMatch" => cs2::fetch_match(&arg_s(a, 0)).await?,
         "cs2:sync" => json!(cs2::sync_matches(false).await?),
         "cs2:importDemo" => match pick_file(app, "Démo CS2", vec!["dem".into()]).await {
             Some(f) => cs2::import_demo(Path::new(&f)).await?,

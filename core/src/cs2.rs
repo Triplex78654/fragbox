@@ -289,29 +289,41 @@ async fn do_sync(quiet: bool) -> Result<Vec<Value>> {
         if !codes.contains(&c) && !known.contains(&decode_share_code(&c).0) { codes.push(c); }
     }
     if codes.is_empty() { if !quiet { ctx::log("Aucun nouveau match."); } settings::save(json!({ "steam": { "pendingCodes": [] } })); return Ok(vec![]); }
-    if ctx::s(&st, "botRefreshToken").is_empty() {
-        settings::save(json!({ "steam": { "pendingCodes": codes } }));
-        ctx::log(format!("{} match(s) trouvé(s). Pour télécharger leurs démos, connecte un compte Steam dans « Récupération des matchs ».", codes.len()));
-        return Ok(vec![]);
-    }
-    ctx::log(format!("{} match(s) à récupérer.", codes.len()));
-    let (mut done, mut keep) = (Vec::new(), Vec::new());
-    for code in codes {
+    // Chaque match trouvé apparaît tout de suite dans la liste ; la démo n'est téléchargée que si tu le demandes.
+    let infos: Vec<(String, Result<Value>)> = if ctx::s(&st, "botRefreshToken").is_empty() {
+        codes.iter().map(|c| (c.clone(), Ok(json!({})))).collect()
+    } else {
+        match steam::match_infos(&codes).await { Ok(v) => v, Err(e) => { ctx::log(format!("Infos des matchs indisponibles : {e}")); codes.iter().map(|c| (c.clone(), Ok(json!({})))).collect() } }
+    };
+    let mut added = Vec::new();
+    for (code, info) in infos {
         let (match_id, _, _) = decode_share_code(&code);
-        ctx::log(format!("Récupération de la démo {code}…"));
-        let r: Result<Value> = async {
-            let (url, time) = steam::demo_url_for(&code).await?;
-            let demo = data_dir().join("demos").join(format!("{match_id}.dem"));
-            download_demo(&url, &demo).await?;
-            process_demo_file(&demo, Some(match_id.clone()), Some(code.clone()), time).await
-        }.await;
-        match r {
-            Ok(m) => done.push(m),
-            Err(e) => { ctx::log(format!("Match {code} : {e}")); let t = e.to_string(); if !t.contains("expirent") && !t.contains("ne garde plus") { keep.push(code); } }
-        }
+        let mut m = json!({ "id": match_id, "shareCode": code, "remote": true, "map": "Match CS2", "addedAt": chrono::Utc::now().to_rfc3339() });
+        if let Ok(Value::Object(i)) = info { for (k, v) in i { if !v.is_null() { m[k.as_str()] = v; } } }
+        save_match(&m);
+        added.push(m);
     }
-    settings::save(json!({ "steam": { "pendingCodes": keep } }));
-    Ok(done)
+    ctx::log(format!("{} match(s) ajouté(s) à ta liste.", added.len()));
+    settings::save(json!({ "steam": { "pendingCodes": [] } }));
+    Ok(added)
+}
+
+/// Télécharge et analyse la démo d'un match de la liste qui n'avait pas encore été récupéré.
+pub async fn fetch_match(id: &str) -> Result<Value> {
+    let m = find_match(id)?;
+    let code = ctx::s(&m, "shareCode");
+    if code.is_empty() { return Err(anyhow!("Ce match n'a pas de code de partage.")); }
+    let played = { let p = ctx::s(&m, "playedAt"); if p.is_empty() { None } else { Some(p) } };
+    let url = { let u = ctx::s(&m, "demoUrl"); if !u.is_empty() { u } else { steam::demo_url_for(&code).await?.0 } };
+    let demo = data_dir().join("demos").join(format!("{id}.dem"));
+    ctx::emit("cs2:fetch", json!({ "id": id, "text": "Téléchargement de la démo…" }));
+    if let Err(e) = download_demo(&url, &demo).await {
+        let t = e.to_string();
+        if t.contains("404") || t.contains("410") { let mut x = m.clone(); x["expired"] = json!(true); save_match(&x); return Err(anyhow!("Valve ne garde plus la démo de ce match (elles expirent après quelques semaines).")); }
+        return Err(e);
+    }
+    ctx::emit("cs2:fetch", json!({ "id": id, "text": "Analyse de la démo…" }));
+    process_demo_file(&demo, Some(id.to_string()), Some(code), played).await
 }
 
 // ---------- Configuration automatique ----------
@@ -393,6 +405,7 @@ pub async fn upgrade_old_matches() {
     let me = settings::get_str(&["steam", "steamId64"]);
     if me.is_empty() { return; }
     for m in list_matches() {
+        if m["remote"].as_bool() == Some(true) { continue; }
         let demo = PathBuf::from(ctx::s(&m, "demoPath"));
         if !demo.exists() { continue; }
         let old = (ctx::n(&m, "analysisVersion") as i64).max(1) < ANALYSIS_VERSION;

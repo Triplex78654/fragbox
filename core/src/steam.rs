@@ -166,6 +166,47 @@ pub async fn demo_url_for(share_code: &str) -> Result<(String, Option<String>)> 
     Ok((url, time))
 }
 
+/// Infos d'une liste de matchs (date, score, mes K/D/A, adresse de la démo) en une seule connexion à CS2,
+/// sans rien télécharger : de quoi afficher tous les matchs et laisser choisir lesquels récupérer.
+pub async fn match_infos(codes: &[String]) -> Result<Vec<(String, Result<Value>)>> {
+    let (_conn, gc, _hello) = gc_connect().await?;
+    let me = settings::get_str(&["steam", "steamId64"]).parse::<u64>().ok().map(|s| (s - 76561197960265728) as u32);
+    let mut out = Vec::new();
+    for code in codes {
+        let (match_id, outcome, token) = cs2::decode_share_code(code);
+        let r: Result<Value> = async {
+            let wait = gc.one::<MatchList>();
+            gc.send(RequestGame(CMsgGCCStrike15_v2_MatchListRequestFullGameInfo {
+                matchid: match_id.parse().ok(), outcomeid: outcome.parse().ok(), token: Some(token as u32), ..Default::default()
+            })).await.map_err(|e| anyhow!("{e}"))?;
+            let list = tokio::time::timeout(Duration::from_secs(20), wait).await.map_err(|_| anyhow!("Pas de réponse de CS2 pour ce match."))?.map_err(|e| anyhow!("{e}"))?.0;
+            let Some(m) = list.matches.first() else { return Ok(json!({ "expired": true })); };
+            let url = m.roundstats_legacy.as_ref().and_then(|r| r.map.clone()).filter(|s| !s.is_empty())
+                .or_else(|| m.roundstatsall.iter().filter_map(|r| r.map.clone()).filter(|s| !s.is_empty()).last());
+            let time = m.matchtime.and_then(|t| chrono::DateTime::from_timestamp(t as i64, 0)).map(|d| d.to_rfc3339());
+            let last = m.roundstatsall.last().or(m.roundstats_legacy.as_ref());
+            let ids: Vec<u32> = m.roundstatsall.iter().find_map(|r| r.reservation.as_ref().map(|x| x.account_ids.clone()).filter(|v| !v.is_empty()))
+                .or_else(|| m.roundstats_legacy.as_ref().and_then(|r| r.reservation.as_ref()).map(|x| x.account_ids.clone())).unwrap_or_default();
+            let mut v = json!({ "demoUrl": url, "playedAt": time, "expired": url.is_none() });
+            if let (Some(r), Some(me)) = (last, me) {
+                if let Some(i) = ids.iter().position(|a| *a == me) {
+                    let at = |a: &Vec<i32>| a.get(i).copied();
+                    v["kills"] = json!(at(&r.kills)); v["deaths"] = json!(at(&r.deaths)); v["assists"] = json!(at(&r.assists));
+                    v["headshots"] = json!(at(&r.enemy_headshots));
+                    if r.team_scores.len() == 2 {
+                        let (mine, theirs) = if i < 5 { (r.team_scores[0], r.team_scores[1]) } else { (r.team_scores[1], r.team_scores[0]) };
+                        v["roundsWon"] = json!(mine); v["roundsLost"] = json!(theirs);
+                        v["result"] = json!(if mine > theirs { "win" } else if mine < theirs { "loss" } else { "draw" });
+                    }
+                }
+            }
+            Ok(v)
+        }.await;
+        out.push((code.clone(), r));
+    }
+    Ok(out)
+}
+
 /// Rangs Premier, compétitif et ailiers de ton compte.
 pub async fn refresh_ranks() -> Result<Value> {
     let (_conn, gc, hello) = gc_connect().await?;

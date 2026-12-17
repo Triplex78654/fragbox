@@ -444,7 +444,29 @@ function selOf(m) {
 }
 const resultLabel = (m) => ({ win: 'Victoire', loss: 'Défaite', draw: 'Égalité' }[m.result] || '');
 
+// Match trouvé sur Steam mais pas encore téléchargé : on l'affiche avec un bouton pour le récupérer.
+function remoteRow(m) {
+  const busy = state.fetching?.[m.id];
+  const hs = m.kills ? Math.round(((m.headshots || 0) / m.kills) * 100) : null;
+  return `<article class="mrow remote" aria-labelledby="m-${esc(m.id)}">
+    <div class="mrow-top">
+    <div class="map-tile ${esc(m.result || '')}"><span aria-hidden="true">CS2</span></div>
+    <div class="mrow-head">
+      <span class="mrow-title"><b id="m-${esc(m.id)}">${m.expired ? 'Démo expirée' : 'Pas encore téléchargé'}</b><span class="sub">${esc(m.playedAt ? fmtWhen(m.playedAt) : 'Date inconnue')}</span></span>
+      ${m.result ? `<span class="result ${esc(m.result)}">${resultLabel(m)}<b>${m.roundsWon} – ${m.roundsLost}</b></span>` : '<span></span>'}
+      ${m.kills != null ? `<span class="kda"><b>${m.kills} / ${m.deaths ?? '–'} / ${m.assists ?? '–'}</b><span>K / D / A</span></span>` : '<span></span>'}
+      ${hs != null ? `<span class="kda"><b>${hs} %</b><span>à la tête</span></span>` : '<span></span>'}
+      <span class="mrow-tags">${m.expired
+        ? '<span class="sub">Valve ne garde plus cette démo.</span>'
+        : `<button class="btn small primary" data-fetch="${esc(m.id)}" ${busy ? 'disabled' : ''}>${busy ? esc(busy) : 'Télécharger et analyser'}</button>`}</span>
+      <span></span>
+    </div>
+    </div>
+  </article>`;
+}
+
 function matchRow(m) {
+  if (m.remote) return remoteRow(m);
   const open = state.openMatch === m.id;
   const hs = m.kills ? Math.round((m.headshots / m.kills) * 100) : 0;
   const c0 = matchClips(m)[0];
@@ -549,7 +571,7 @@ async function viewMatches() {
   const st = s.steam || {};
   const ready = st.apiKey && st.steamId64 && st.authCode && st.lastShareCode;
   const botOk = !!st.botRefreshToken;
-  if (state.openMatch === undefined && state.matches.length) state.openMatch = state.matches[0].id;
+  if (state.openMatch === undefined && state.matches.length) state.openMatch = (state.matches.find((x) => !x.remote) || {}).id;
 
   const setup = `<section class="section" aria-labelledby="easyTitle">
     <h2 id="easyTitle">Le plus simple : depuis CS2</h2>
@@ -558,8 +580,8 @@ async function viewMatches() {
   </section>
   <section class="section" aria-labelledby="setupTitle">
     <h2 id="setupTitle">Tout automatique : chaque match récupéré tout seul</h2>
-    <p>Une fois relié, Fragbox vérifie tes nouveaux matchs toutes les 30 minutes et télécharge les démos sans que tu ouvres CS2.</p>
-    ${ready && botOk ? '<p class="done">Tout est relié. Les nouveaux matchs arrivent tout seuls.</p>' : `<ol class="steps">
+    <p>Une fois relié, Fragbox vérifie tes matchs toutes les 30 minutes et les ajoute à la liste. Tu choisis ensuite lesquels télécharger pour les analyser et faire tes clips. Pour récupérer des matchs plus anciens, mets dans « Dernier code de partage connu » le code du plus ancien match visible dans CS2.</p>
+    ${ready && botOk ? '<p class="done">Tout est relié. Les nouveaux matchs s\'ajoutent tout seuls à la liste.</p>' : `<ol class="steps">
       <li>Crée ta clé API Steam sur <a href="#" data-ext="https://steamcommunity.com/dev/apikey">steamcommunity.com/dev/apikey</a> (nom de domaine : mets « localhost »).</li>
       <li>Crée ton code d'authentification de matchs sur <a href="#" data-ext="https://help.steampowered.com/fr/wizard/HelpWithGameIssue/?appid=730&issueid=128">l'aide Steam</a>, à la ligne « Accès à l'historique de vos matchs ». Le dernier code de partage est sur la même page.</li>
       <li>Connecte le compte Steam qui téléchargera les démos : ton compte principal, ou un compte secondaire gratuit.</li>
@@ -580,6 +602,7 @@ async function viewMatches() {
   main.innerHTML = `<div class="page">
     <div class="page-head"><h1>Matchs CS2</h1>
       <button class="btn" id="importDemo">Importer une démo</button>
+      ${state.matches.some((x) => x.remote && !x.expired) ? `<button class="btn" id="fetchAll">Tout télécharger (${state.matches.filter((x) => x.remote && !x.expired).length})</button>` : ''}
       ${ready ? '<button class="btn primary" id="sync">Chercher mes nouveaux matchs</button>' : '<button class="btn" id="goSetup">Relier mon compte Steam</button>'}
     </div>
     ${(st.pendingCodes || []).length && !botOk ? `<div class="notice"><b>${st.pendingCodes.length} match${st.pendingCodes.length > 1 ? 's' : ''} en attente.</b> Steam les a trouvés, mais pour télécharger leurs démos Fragbox doit être connecté à un compte Steam (ton compte ou un compte secondaire), dans « Récupération des matchs » en bas de la page. <button class="btn small" data-qr="1">Connecter mon compte Steam</button></div>` : ''}
@@ -594,6 +617,25 @@ async function viewMatches() {
   const openSetup = () => { const b = $('#setupBox'); if (b.tagName === 'DETAILS') b.open = true; b.scrollIntoView({ behavior: 'smooth' }); };
   ['#goSetup', '#goSetup2'].forEach((sel) => { const x = $(sel); if (x) x.onclick = openSetup; });
   $$('[data-qr]').forEach((b) => b.onclick = qrBox);
+  $$('[data-fetch]').forEach((b) => b.onclick = async () => {
+    const id = b.dataset.fetch;
+    state.fetching = { ...(state.fetching || {}), [id]: 'Téléchargement…' };
+    viewMatches();
+    try { await api.call('cs2:fetchMatch', id); state.openMatch = id; toast('Match téléchargé et analysé.'); }
+    catch (e) { toast(e.message, 'err'); }
+    delete state.fetching[id];
+    await loadMatches(); if (state.view === 'matches') viewMatches();
+  });
+  const remoteN = state.matches.filter((x) => x.remote && !x.expired).length;
+  const all = $('#fetchAll'); if (all) all.onclick = async () => {
+    for (const m of state.matches.filter((x) => x.remote && !x.expired)) {
+      state.fetching = { ...(state.fetching || {}), [m.id]: 'Téléchargement…' }; if (state.view === 'matches') viewMatches();
+      try { await api.call('cs2:fetchMatch', m.id); } catch (e) { toast(e.message, 'err'); }
+      delete state.fetching[m.id];
+      await loadMatches(); if (state.view === 'matches') viewMatches();
+    }
+  };
+  void remoteN;
   $$('[data-open-match]').forEach((b) => b.onclick = () => { const id = b.dataset.openMatch; state.openMatch = state.openMatch === id ? null : id; viewMatches(); });
   $$('[data-kill]').forEach((c) => c.onchange = () => {
     const [id, tick] = c.dataset.kill.split('|');
@@ -1692,6 +1734,11 @@ api.on('cs2:log', (m) => {
   state.log = [...state.log, `${new Date().toLocaleTimeString('fr-FR')}  ${m}`].slice(-60);
   const el = $('#log');
   if (el) { el.insertAdjacentHTML('beforeend', `<div>${esc(state.log[state.log.length - 1])}</div>`); el.scrollTop = el.scrollHeight; }
+});
+api.on('cs2:fetch', (p) => {
+  if (!state.fetching?.[p.id]) return;
+  state.fetching[p.id] = p.text;
+  const b = document.querySelector(`[data-fetch="${CSS.escape(p.id)}"]`); if (b) b.textContent = p.text;
 });
 api.on('cs2:matches', (m) => {
   state.matches = m;

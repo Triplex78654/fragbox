@@ -427,3 +427,7 @@ button.map-tile:not(:disabled) { cursor: pointer; }
 .prep3d { position: absolute; inset: 0; padding: 32px; display: flex; flex-direction: column; gap: 14px; justify-content: center; max-width: 620px; margin: 0 auto; }
 .prep3d h3 { margin: 0; font-family: var(--display); font-size: 24px; }
 .prep3d p { margin: 0; color: var(--text-2); line-height: 1.5; }
+
+.mrow.remote { opacity: .92; }
+.mrow.remote .map-tile { display: block; }
+.mrow.remote .mrow-head { cursor: default; }
