@@ -92,6 +92,8 @@ const tagOf = (c) => c.tag || (c.source === 'voix' ? 'Clip vocal' : c.edited ? '
 // ---------- Navigation ----------
 
 function go(view, extra = {}) {
+  // Pendant un tournage 3D, changer de page couperait le clip en cours.
+  if (state.rendering3d) { toast('Tournage en cours : attends la fin ou clique sur « Arrêter ».'); return; }
   Object.assign(state, { view }, extra);
   $$('.nav-item').forEach((b) => b.setAttribute('aria-current', b.dataset.view === view || (view === 'clip' && b.dataset.view === 'library') || ((view === 'replay' || view === 'match') && b.dataset.view === 'matches') ? 'page' : 'false'));
   render();
@@ -789,7 +791,14 @@ async function render3DClips(m, ticks) {
   // Les kills à moins de 7 secondes d'écart vont dans le même clip.
   const segs = [];
   for (const t of T) { const last = segs[segs.length - 1]; if (last && t - last.b < 7 * tr) { last.b = t; last.ticks.push(t); } else segs.push({ a: t, b: t, ticks: [t] }); }
-  const banner = document.createElement('div'); banner.className = 'render-banner'; banner.setAttribute('role', 'status'); document.body.appendChild(banner);
+  // Voile qui empêche de quitter la page pendant le tournage (sinon le clip est coupé).
+  const veil = document.createElement('div'); veil.className = 'render-veil';
+  const banner = document.createElement('div'); banner.className = 'render-banner'; banner.setAttribute('role', 'status');
+  const stopBtn = Object.assign(document.createElement('button'), { className: 'btn small', textContent: 'Arrêter' });
+  let cancelled = false; stopBtn.onclick = () => { cancelled = true; stopBtn.disabled = true; };
+  const msg = document.createElement('span'); banner.append(msg, stopBtn);
+  document.body.append(veil, banner);
+  state.rendering3d = true;
   const r = w3.renderer; const oldSize = r.getSize(new THREE.Vector2()); const oldPR = r.getPixelRatio();
   r.setPixelRatio(1); r.setSize(1920, 1080, false); w3.camera.aspect = 16 / 9; w3.camera.updateProjectionMatrix();
   w3.chosen = w3.follow = d.me; const sel = $('#camSel'); if (sel) sel.value = String(d.me);
@@ -797,7 +806,8 @@ async function render3DClips(m, ticks) {
   try {
     for (const [i, sg] of segs.entries()) {
       const ri = d.rounds.findIndex((x) => sg.a >= x.start && sg.a <= x.end); if (ri < 0) continue;
-      banner.textContent = `Tournage en 3D : clip ${i + 1} sur ${segs.length}… Garde Fragbox ouvert au premier plan.`;
+      if (cancelled) break;
+      msg.textContent = `Tournage : clip ${i + 1} sur ${segs.length} (${sg.ticks.length} kill${sg.ticks.length > 1 ? 's' : ''})… Garde Fragbox au premier plan.`;
       rp.round = ri; rp.speed = 1; rp.tick = Math.max(d.rounds[ri].start, sg.a - 5 * tr); rp.playing = false;
       drawReplay(); await sleep(600); // la caméra se place
       const end = Math.min(d.rounds[ri].end, sg.b + 2.5 * tr);
@@ -812,11 +822,18 @@ async function render3DClips(m, ticks) {
       const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 16e6 });
       const chunks = []; rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
       const stopped = new Promise((res) => { rec.onstop = res; });
-      rec.start(1000); rp.playing = true;
-      while (rp.tick < end && rp.round === ri && state.view === 'replay') await sleep(40);
-      rp.playing = false; rec.stop(); await stopped; drawing = false;
-      if (state.view !== 'replay') break;
-      banner.textContent = `Enregistrement du clip ${i + 1}…`;
+      rec.start(1000);
+      // Le temps du clip est piloté ici, à vitesse réelle, et l'image est redessinée à chaque pas :
+      // le clip couvre tout le passage (du premier au dernier kill), même si l'affichage ralentit.
+      let last = performance.now();
+      while (rp.tick < end && !cancelled && w3) {
+        await new Promise((res) => requestAnimationFrame(res));
+        const now = performance.now(); rp.tick = Math.min(end, rp.tick + ((now - last) / 1000) * tr); last = now;
+        drawReplay();
+      }
+      rec.stop(); await stopped; drawing = false;
+      if (cancelled || !w3) break;
+      msg.textContent = `Enregistrement du clip ${i + 1}…`;
       const n = sg.ticks.length;
       await api.call('clip:import3d', await blobToB64(new Blob(chunks, { type: 'video/webm' })), {
         title: `${n === 1 ? 'Kill' : n === 5 ? 'Ace' : `${n}K`} en 3D, ${m.map}`, tag: n === 1 ? 'Kill' : n === 5 ? 'Ace' : `${n}K`, map: m.map, round: ri + 1, kills: n, matchId: m.id, ticks: sg.ticks
@@ -825,7 +842,8 @@ async function render3DClips(m, ticks) {
     }
   } catch (e) { toast(e.message || String(e), 'err'); }
   finally {
-    banner.remove();
+    state.rendering3d = false;
+    banner.remove(); veil.remove();
     if (w3) { r.setPixelRatio(oldPR); r.setSize(oldSize.x, oldSize.y, false); w3.camera.aspect = oldSize.x / Math.max(1, oldSize.y); w3.camera.updateProjectionMatrix(); }
   }
   if (made) { toast(`${made} clip${made > 1 ? 's' : ''} 3D ajouté${made > 1 ? 's' : ''} à ta bibliothèque.`); await loadClips(); }
