@@ -1115,6 +1115,13 @@ function relaxArms(root) {
 
 function close3D() {
   if (!w3) return;
+  // Libère vraiment la mémoire de la carte (géométries et textures), pas seulement le rendu.
+  try {
+    w3.scene.traverse((o) => {
+      o.geometry?.dispose?.();
+      for (const m of [].concat(o.material || [])) { for (const k of Object.keys(m)) if (m[k]?.isTexture) m[k].dispose(); m.dispose?.(); }
+    });
+  } catch { /* rien */ }
   try { w3.renderer.dispose(); w3.renderer.forceContextLoss(); } catch { /* déjà libéré */ }
   w3 = null;
 }

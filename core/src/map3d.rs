@@ -150,3 +150,28 @@ pub async fn build_agents(root: &Path) -> Result<Value> {
     std::fs::write(agents_stamp(), AGENTS_VERSION)?;
     Ok(agents_status())
 }
+
+/// Textures servies à la vue 3D. Les cartes de CS2 en contiennent des centaines en 2K-4K : décodées telles
+/// quelles, elles prenaient plus de 15 Go de mémoire. On ne garde que la couleur, réduite à 512 px (gardée en
+/// cache), et on remplace les textures de relief, de rugosité et d'occlusion par un pixel neutre.
+pub fn view_texture(file: &Path) -> Option<Vec<u8>> {
+    let name = file.file_name()?.to_string_lossy().to_lowercase();
+    let neutral = |rgba: [u8; 4]| -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(1, 1, image::Rgba(rgba));
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img).write_to(&mut out, image::ImageFormat::Png).ok();
+        out.into_inner()
+    };
+    if name.contains("_normal") { return Some(neutral([128, 128, 255, 255])); }
+    if name.contains("_orm") || name.contains("_ao_") || name.contains("rough") || name.contains("metal") || name.contains("_tmetalness") { return Some(neutral([255, 255, 0, 255])); }
+    let cache = file.parent()?.join("_vue").join(file.file_name()?);
+    if let Ok(b) = std::fs::read(&cache) { return Some(b); }
+    let img = image::open(file).ok()?;
+    let small = if img.width().max(img.height()) > 512 { img.thumbnail(512, 512) } else { img };
+    let mut out = std::io::Cursor::new(Vec::new());
+    small.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    let bytes = out.into_inner();
+    std::fs::create_dir_all(cache.parent()?).ok();
+    std::fs::write(&cache, &bytes).ok();
+    Some(bytes)
+}

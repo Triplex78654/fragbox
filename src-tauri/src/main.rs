@@ -203,6 +203,11 @@ fn fbx_protocol(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Ve
             if rest.contains("..") || !f.starts_with(&base) { return not_found(); }
             f
         } else { return not_found() };
+    if path.starts_with("maps3d/") && path.to_lowercase().ends_with(".png") {
+        if let Some(data) = map3d::view_texture(&file) {
+            return tauri::http::Response::builder().header("Content-Type", "image/png").header("Access-Control-Allow-Origin", "*").body(data).unwrap();
+        }
+    }
     match std::fs::read(&file) {
         Ok(data) => {
             let ty = if path.ends_with(".glb") { "model/gltf-binary" } else if path.ends_with(".png") { "image/png" } else if path.ends_with(".gz") { "application/gzip" } else { "application/octet-stream" };
@@ -239,7 +244,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
-        .register_uri_scheme_protocol("fbx", |_ctx, req| fbx_protocol(&req))
+        .register_asynchronous_uri_scheme_protocol("fbx", |_ctx, req, responder| { std::thread::spawn(move || responder.respond(fbx_protocol(&req))); })
         .invoke_handler(tauri::generate_handler![call])
         .setup(|app| {
             let handle = app.handle().clone();
