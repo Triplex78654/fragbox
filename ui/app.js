@@ -509,13 +509,13 @@ function matchDetail(m) {
       </div>`
     : `<div class="mplayer empty-player">
         <div><h3>La vidéo de ce match n'est pas encore créée</h3>
-        <p>Fragbox ouvre CS2, rejoue la démo à la première personne et filme ${choosing ? 'les kills que tu coches' : `tes ${m.kills} kills`}. Compte environ ${Math.max(1, Math.round(((choosing ? sel.size : m.kills) * 12 + 40) / 60))} min, sans toucher au PC. Pendant le tournage, Fragbox pilote CS2 avec la touche Inser (elle est libérée à la fin).</p></div>
+        <p>Fragbox rejoue la démo dans sa carte 3D et filme ${choosing ? 'les kills que tu coches' : `tes ${m.kills} kills`}, sans ouvrir CS2. Garde Fragbox au premier plan pendant le tournage.</p></div>
         <div class="actions">
-          <button class="btn primary" data-render3d="${esc(m.id)}" ${m.demoPath ? '' : 'disabled'}>Créer mes clips en 3D (sans CS2)</button>
-          <button class="btn" data-record="${esc(m.id)}" ${m.demoPath ? '' : 'disabled'}>Filmer dans CS2</button>
+          <button class="btn primary" data-render3d="${esc(m.id)}" ${m.demoPath ? '' : 'disabled'}>Créer mes clips</button>
           <button class="btn" data-choose="${esc(m.id)}">${choosing ? 'Prendre tous mes kills' : 'Choisir les kills'}</button>
           ${m.demoPath ? `<button class="btn" data-watch="${esc(m.id)}">Revoir le match en 2D</button><button class="btn" data-watch="${esc(m.id)}" data-cs2="1">Regarder dans CS2</button>` : ''}
         </div>
+        ${m.demoPath ? `<p class="sub">Tu préfères l'image du vrai jeu ? <button class="linkbtn" data-record="${esc(m.id)}">Filmer dans CS2</button> (CS2 doit être fermé : Fragbox l'ouvre lui-même).</p>` : ''}
         ${m.demoPath ? '' : '<p class="sub">La démo de ce match a été supprimée.</p>'}
       </div>`;
 
@@ -552,7 +552,7 @@ function matchDetail(m) {
         <span class="card-title">Manche ${c.round || ''}</span></button>`; }).join('')}</div>` : ''}
     <div class="kr-head"><h3 class="mh">Tes kills, manche par manche</h3>${clips.length ? `<button class="btn small" data-choose="${esc(m.id)}">${choosing ? 'Annuler' : 'Filmer d\'autres kills'}</button>` : ''}</div>
     ${rows ? `<div class="krounds">${rows}</div>` : '<p class="sub">Aucun kill trouvé dans ce match.</p>'}
-    ${choosing && clips.length ? `<div class="make-bar"><span><b>${sel.size}</b> kill${sel.size > 1 ? 's' : ''} choisi${sel.size > 1 ? 's' : ''}</span><span class="spacer"></span><button class="btn" data-render3d="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'} title="Filmé dans la carte 3D de Fragbox, sans lancer CS2">Créer en 3D (sans CS2)</button><button class="btn primary" data-record="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'}>Filmer dans CS2</button></div>` : ''}
+    ${choosing && clips.length ? `<div class="make-bar"><span><b>${sel.size}</b> kill${sel.size > 1 ? 's' : ''} choisi${sel.size > 1 ? 's' : ''}</span><span class="spacer"></span><button class="btn" data-record="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'} title="Ouvre CS2 (fermé au départ) et filme dans le vrai jeu">Filmer dans CS2</button><button class="btn primary" data-render3d="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'} title="Filmé dans la carte 3D de Fragbox, sans lancer CS2">Créer les clips</button></div>` : ''}
   </div>`;
 }
 
@@ -774,10 +774,15 @@ async function render3DClips(m, ticks) {
   if (!rp) return;
   rp.mode = '3d'; rp.playing = false; viewReplay();
   const t0 = Date.now();
+  let prepClicked = false;
   while (!(w3 && w3.ready)) {
     if (state.view !== 'replay') return;
-    if ($('.radar-box .empty, .radar-box .prep3d') && Date.now() - t0 > 2500) return toast("Prépare d'abord la carte 3D de ce match (bouton dans la vue 3D), puis relance.", 'err');
-    if (Date.now() - t0 > 240000) return toast("La carte 3D n'a pas pu se charger.", 'err');
+    // Carte 3D pas encore extraite : on la prépare tout seuls (une seule fois par carte).
+    const go = $('#go3d');
+    if (go && !go.disabled && prepClicked) return toast("La carte 3D n'a pas pu être préparée. Réessaie.", 'err');
+    if (go && !go.disabled) { prepClicked = true; toast(`Préparation de la carte 3D de ${m.map}, une seule fois (quelques minutes)…`); go.click(); }
+    if ($('.radar-box .empty') && Date.now() - t0 > 2500) return toast("La carte 3D de ce match n'est pas disponible.", 'err');
+    if (Date.now() - t0 > 900000) return toast("La carte 3D n'a pas pu se charger.", 'err');
     await sleep(300);
   }
   const d = rp.data, tr = d.tickrate;

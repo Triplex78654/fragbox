@@ -649,8 +649,9 @@ async fn open_demo(m: &Value, root: &Path, why: &str) -> Result<cs2ctl::Ctl> {
     ctl.write_boot(&format!("fragbox/{id}"))?;
     let log_start = std::fs::metadata(csgo.join("console.log")).map(|x| x.len()).unwrap_or(0);
     let launched = std::time::Instant::now();
-    if recorder::cs2_running() {
-        ctx::log("CS2 est déjà ouvert : chargement de la démo…");
+    let already = recorder::cs2_running();
+    if already {
+        ctx::log("CS2 est déjà ouvert : essai de chargement de la démo…");
         ctl.send(&["exec fragbox_boot"]).await.ok();
     } else {
         let steam = find_steam_exe()?;
@@ -663,6 +664,9 @@ async fn open_demo(m: &Value, root: &Path, why: &str) -> Result<cs2ctl::Ctl> {
         tokio::time::sleep(Duration::from_secs(2)).await;
         if let Some(st) = gsi::last_state(Duration::from_secs(3)) {
             if !ctx::s(&st["map"], "name").is_empty() { break; }
+        }
+        if already && launched.elapsed() > Duration::from_secs(20) {
+            return Err(anyhow!("CS2 était déjà ouvert et n'a pas chargé la démo. Ferme CS2, puis relance : Fragbox l'ouvrira lui-même. (Ou utilise « Créer mes clips », sans CS2.)"));
         }
         if cs2ctl::window_open() { window_since.get_or_insert_with(std::time::Instant::now); }
         if let Some(e) = console_demo_error(&csgo, log_start) { return Err(anyhow!("CS2 n'a pas pu lire la démo : {e}")); }
