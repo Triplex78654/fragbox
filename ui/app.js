@@ -1645,6 +1645,8 @@ async function viewSettings() {
         ${opt('always', 'Tout le temps, dès que Fragbox est ouvert', s.autoRecord === false ? 'manual' : s.recordOnlyInGame ? 'game' : 'always')}
       </select><small>Jeux reconnus : ${esc(['Counter-Strike 2', 'Apex', 'Fortnite', 'Hunt', 'Valorant', 'LoL', 'World of Warcraft', 'Roblox', "Garry's Mod", 'Rocket League', 'Overwatch 2'].join(', '))}.</small></label>
       <label class="check"><input type="checkbox" id="clipSound" ${s.clipSound ? 'checked' : ''}> Jouer un son quand un clip est enregistré</label>
+      <label class="check"><input type="checkbox" id="autoClipCs2" ${s.autoClipCs2 !== false ? 'checked' : ''}> Clips automatiques dans CS2 : Fragbox clippe tout seul tes séries de kills</label>
+      <label class="field">À partir de<select id="autoClipMin">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${(s.autoClipMin || 2) === n ? 'selected' : ''}>${n === 1 ? 'chaque kill' : n === 5 ? 'un ace' : `${n} kills dans la manche`}</option>`).join('')}</select></label>
       <span class="sub">Encodeur utilisé : ${esc(encName[state.rec.encoder] || state.rec.encoder || 'pas encore choisi')}</span>
     </section>
     <section class="section"><h2>Commande vocale</h2>
@@ -1709,7 +1711,7 @@ async function viewSettings() {
       hotkey: hk.value, bufferSeconds: num('bufferSeconds'), fps: num('fps'), outputHeight: num('outputHeight'), bitrateMbps: num('bitrateMbps'),
       encoder: $('#encoder').value, captureMethod: $('#captureMethod').value, monitorIndex: num('monitorIndex'),
       gameAudioDevice: $('#gameAudioDevice').value, micDevice: $('#micDevice').value,
-      recordOnlyInGame: $('#recMode').value !== 'always', autoRecord: $('#recMode').value !== 'manual', clipSound: $('#clipSound').checked, keepDemos: $('#keepDemos').checked,
+      recordOnlyInGame: $('#recMode').value !== 'always', autoRecord: $('#recMode').value !== 'manual', clipSound: $('#clipSound').checked, autoClipCs2: $('#autoClipCs2').checked, autoClipMin: +$('#autoClipMin').value, keepDemos: $('#keepDemos').checked,
       discordWebhook: $('#discordWebhook').value.trim(),
       r2: { accountId: $('#r2accountId').value.trim(), bucket: $('#r2bucket').value.trim(), accessKeyId: $('#r2accessKeyId').value.trim(), secretAccessKey: $('#r2secretAccessKey').value, publicBaseUrl: $('#r2publicBaseUrl').value.trim() }
     }, 'Réglages enregistrés.');

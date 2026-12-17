@@ -2,6 +2,7 @@
 pub mod cs2;
 pub mod ctx;
 pub mod demo;
+pub mod gsi;
 pub mod editor;
 pub mod ffmpeg;
 pub mod library;

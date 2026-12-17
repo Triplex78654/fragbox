@@ -12,7 +12,7 @@ pub fn defaults() -> Value {
         "encoder": "auto", "captureMethod": "ddagrab", "monitorIndex": 0,
         "recordOnlyInGame": true, "autoRecord": true, "hotkey": "F8",
         "micDevice": "", "gameAudioDevice": "__loopback__",
-        "voiceEnabled": true, "voiceWords": ["clip ça", "clippe ça", "clip"], "clipSound": true,
+        "voiceEnabled": true, "voiceWords": ["clip ça", "clippe ça", "clip"], "clipSound": true, "autoClipCs2": true, "autoClipMin": 2,
         "steam": { "pendingCodes": [], "apiKey": "", "steamId64": "", "authCode": "", "lastShareCode": "",
                    "botUser": "", "botRefreshToken": "", "botIsMain": false, "playerName": "" },
         "cs2Path": "", "keepDemos": true, "discordWebhook": "",

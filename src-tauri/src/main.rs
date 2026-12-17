@@ -279,6 +279,8 @@ fn main() {
             register_hotkey(&handle);
             recorder::watch_games();
             cs2::start_auto();
+            fragbox_core::gsi::start();
+            if let Ok(root) = cs2::find_cs2() { fragbox_core::gsi::install_cfg(&root.join("game/csgo")); }
             if !ctx::b(&settings::load(), "recordOnlyInGame") && settings::load()["autoRecord"].as_bool() != Some(false) { tauri::async_runtime::spawn(recorder::start()); }
             // Vérifie les mises à jour au démarrage, puis toutes les 3 heures.
             let h2 = handle.clone();
