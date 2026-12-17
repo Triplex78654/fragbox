@@ -75,7 +75,11 @@ fn pretty_weapon(w: &str) -> String {
 }
 
 fn on_state(v: &Value) {
-    *LAST.lock().unwrap() = Some((Instant::now(), v.clone()));
+    let first = { let mut l = LAST.lock().unwrap(); let was = l.is_none(); *l = Some((Instant::now(), v.clone())); was };
+    if first && !FILMING.load(std::sync::atomic::Ordering::Relaxed) {
+        let min = settings::load()["autoClipMin"].as_i64().unwrap_or(2).max(1);
+        ctx::log(format!("CS2 est relié à Fragbox : clips automatiques actifs (dès {min} kill{} dans une manche).", if min > 1 { "s" } else { "" }));
+    }
     if FILMING.load(std::sync::atomic::Ordering::Relaxed) { return; }
     let me = ctx::s(&v["provider"], "steamid");
     if me.is_empty() || ctx::s(&v["player"], "steamid") != me { return; } // en spectateur : ce n'est pas toi

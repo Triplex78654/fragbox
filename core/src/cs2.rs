@@ -636,7 +636,7 @@ fn console_demo_error(csgo: &Path, from: u64) -> Option<String> {
 }
 
 /// Copie la démo dans CS2, ouvre le jeu dessus et attend qu'elle soit chargée.
-async fn open_demo(m: &Value, root: &Path, why: &str) -> Result<cs2ctl::Ctl> {
+async fn open_demo(m: &Value, root: &Path, why: &str, reuse: bool) -> Result<cs2ctl::Ctl> {
     let id = ctx::s(m, "id");
     let csgo = root.join("game/csgo");
     let dest = csgo.join("fragbox");
@@ -662,10 +662,12 @@ async fn open_demo(m: &Value, root: &Path, why: &str) -> Result<cs2ctl::Ctl> {
     let mut window_since: Option<std::time::Instant> = None;
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
-        if let Some(st) = gsi::last_state(Duration::from_secs(3)) {
-            if !ctx::s(&st["map"], "name").is_empty() { break; }
+        if launched.elapsed() > Duration::from_secs(4) {
+            if let Some(st) = gsi::last_state(Duration::from_secs(3)) {
+                if !ctx::s(&st["map"], "name").is_empty() { break; }
+            }
         }
-        if already && launched.elapsed() > Duration::from_secs(20) {
+        if already && !reuse && launched.elapsed() > Duration::from_secs(20) {
             return Err(anyhow!("CS2 était déjà ouvert et n'a pas chargé la démo. Ferme CS2, puis relance : Fragbox l'ouvrira lui-même. (Ou utilise « Créer mes clips », sans CS2.)"));
         }
         if cs2ctl::window_open() { window_since.get_or_insert_with(std::time::Instant::now); }
@@ -705,7 +707,7 @@ pub async fn watch_demo(match_id: &str) -> Result<bool> {
     let m = find_match(match_id)?;
     if !Path::new(&ctx::s(&m, "demoPath")).exists() { return Err(anyhow!("La démo de ce match a été supprimée : impossible de le revoir.")); }
     let root = find_cs2()?;
-    let ctl = open_demo(&m, &root, "revoir le match").await?;
+    let ctl = open_demo(&m, &root, "revoir le match", false).await?;
     let me = settings::get_str(&["steam", "steamId64"]);
     if !me.is_empty() { follow_me(&ctl, &me, &ctx::s(&m, "playerName")).await; }
     Ok(true)
@@ -713,6 +715,46 @@ pub async fn watch_demo(match_id: &str) -> Result<bool> {
 
 /// Filme dans CS2 les kills choisis : un clip par passage, et en option la vidéo du match.
 pub async fn record_kills(match_id: &str, ticks: Vec<i64>, combine: bool) -> Result<Value> {
+    gsi::FILMING.store(true, std::sync::atomic::Ordering::Relaxed);
+    struct Reset;
+    impl Drop for Reset { fn drop(&mut self) { gsi::FILMING.store(false, std::sync::atomic::Ordering::Relaxed); } }
+    let _reset = Reset;
+    let (v, ctl) = film_match(match_id, ticks, combine, false).await?;
+    ctl.cleanup().await;
+    Ok(v)
+}
+
+/// File de tournage : filme plusieurs matchs à la suite dans une seule ouverture de CS2,
+/// lancée uniquement quand tu cliques. `close_after` ferme CS2 à la fin.
+pub async fn record_queue(items: Vec<(String, Vec<i64>)>, close_after: bool) -> Result<Value> {
+    if items.is_empty() { return Err(anyhow!("La file de tournage est vide.")); }
+    gsi::FILMING.store(true, std::sync::atomic::Ordering::Relaxed);
+    struct Reset;
+    impl Drop for Reset { fn drop(&mut self) { gsi::FILMING.store(false, std::sync::atomic::Ordering::Relaxed); } }
+    let _reset = Reset;
+    let mut done: Vec<Value> = Vec::new();
+    let mut errors: Vec<Value> = Vec::new();
+    let mut ctl: Option<cs2ctl::Ctl> = None;
+    let total = items.len();
+    for (i, (id, ticks)) in items.into_iter().enumerate() {
+        ctx::log(format!("File de tournage : match {} sur {total}…", i + 1));
+        match film_match(&id, ticks, false, i > 0).await {
+            Ok((v, c)) => { done.push(json!({ "id": id, "files": v["files"] })); ctl = Some(c); }
+            Err(e) => { ctx::log(format!("Match {id} ignoré : {e}")); errors.push(json!({ "id": id, "error": e.to_string() })); }
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+    if let Some(c) = &ctl {
+        c.cleanup().await;
+        if close_after { let _ = c.send(&["quit"]).await; ctx::log("CS2 fermé."); }
+    }
+    let n: usize = done.iter().map(|d| d["files"].as_array().map(|a| a.len()).unwrap_or(0)).sum();
+    ctx::log(format!("File de tournage terminée : {n} clip(s) dans ta bibliothèque."));
+    Ok(json!({ "done": done, "errors": errors, "clips": n }))
+}
+
+/// Filme un match dans CS2 et rend la session ouverte (pour enchaîner d'autres matchs ou tout remettre en place).
+async fn film_match(match_id: &str, ticks: Vec<i64>, combine: bool, reuse: bool) -> Result<(Value, cs2ctl::Ctl)> {
     let mut m = find_match(match_id)?;
     if !Path::new(&ctx::s(&m, "demoPath")).exists() { return Err(anyhow!("La démo de ce match a été supprimée.")); }
     let s = settings::load();
@@ -722,11 +764,7 @@ pub async fn record_kills(match_id: &str, ticks: Vec<i64>, combine: bool) -> Res
         return Err(anyhow!("CS2 est en « Plein écran » : Windows ne peut pas le filmer. Dans CS2 → Paramètres → Vidéo, choisis « Plein écran fenêtré », puis relance."));
     }
     let root = find_cs2()?;
-    gsi::FILMING.store(true, std::sync::atomic::Ordering::Relaxed);
-    struct Reset;
-    impl Drop for Reset { fn drop(&mut self) { gsi::FILMING.store(false, std::sync::atomic::Ordering::Relaxed); } }
-    let _reset = Reset;
-    let ctl = open_demo(&m, &root, &format!("{} passage{} à filmer", segs.len(), if segs.len() > 1 { "s" } else { "" })).await?;
+    let ctl = open_demo(&m, &root, &format!("{} passage{} à filmer", segs.len(), if segs.len() > 1 { "s" } else { "" }), reuse).await?;
     recorder::start().await;
     ctl.send(&["cl_draw_only_deathnotices 1", "demo_timescale 1"]).await?;
     let me64 = ctx::s(&s["steam"], "steamId64");
@@ -758,7 +796,6 @@ pub async fn record_kills(match_id: &str, ticks: Vec<i64>, combine: bool) -> Res
         }
     }
     ctl.send(&["disconnect"]).await.ok();
-    ctl.cleanup().await;
     if let Some(e) = failure { if files.is_empty() { return Err(anyhow!(e)); } ctx::log(format!("Arrêt avant la fin : {e}")); }
     let mut movie: Option<String> = None;
     if combine && files.len() > 1 {
@@ -773,7 +810,7 @@ pub async fn record_kills(match_id: &str, ticks: Vec<i64>, combine: bool) -> Res
         m["demoPath"] = Value::Null; save_match(&m);
     }
     ctx::log(if movie.is_some() { "Terminé : la vidéo du match est dans Frag movies, les clips dans ta bibliothèque." } else { "Terminé : les clips sont dans ta bibliothèque." });
-    Ok(json!({ "files": files, "movie": movie }))
+    Ok((json!({ "files": files, "movie": movie }), ctl))
 }
 
 /// Ajoute une démo choisie à la main.

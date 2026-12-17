@@ -169,6 +169,11 @@ async fn dispatch(app: &AppHandle, ch: &str, a: &[Value]) -> anyhow::Result<Valu
             let ticks: Vec<i64> = o["ticks"].as_array().map(|t| t.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default();
             cs2::record_kills(&arg_s(a, 0), ticks, o["combine"].as_bool().unwrap_or(false)).await?
         }
+        "cs2:recordQueue" => {
+            let items: Vec<(String, Vec<i64>)> = arg(a, 0).as_array().cloned().unwrap_or_default().iter()
+                .map(|it| (it["id"].as_str().unwrap_or("").to_string(), it["ticks"].as_array().map(|t| t.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default())).collect();
+            cs2::record_queue(items, arg(a, 1)["closeAfter"].as_bool().unwrap_or(true)).await?
+        }
         "cs2:importReplays" => json!(cs2::import_replays().await),
         "cs2:botLogin" => anyhow::bail!("La connexion par mot de passe n'existe plus : utilise le QR code avec l'appli Steam."),
         "cs2:guardReply" => json!(true),

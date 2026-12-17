@@ -457,6 +457,21 @@ function selOf(m) {
   }
   return killSel.get(m.id);
 }
+// File de tournage dans CS2 : tu ajoutes des matchs, et le tournage ne démarre que quand tu cliques.
+const cs2Queue = (() => { try { return JSON.parse(localStorage.getItem('cs2Queue') || '[]'); } catch { return []; } })();
+function saveCs2Queue() { try { localStorage.setItem('cs2Queue', JSON.stringify(cs2Queue)); } catch { /* stockage indisponible */ } }
+function queueBar() {
+  if (!cs2Queue.length) return '';
+  const kills = cs2Queue.reduce((n, q) => n + q.ticks.length, 0);
+  const mins = Math.max(1, Math.round((kills * 12 + cs2Queue.length * 60) / 60));
+  return `<section class="notice qbar" aria-label="File de tournage CS2">
+    <div><b>File de tournage CS2 : ${cs2Queue.length} match${cs2Queue.length > 1 ? 's' : ''}, ${kills} kill${kills > 1 ? 's' : ''}</b>
+      <span class="sub">${cs2Queue.map((q) => esc(q.map)).join(', ')}. Environ ${mins} min. CS2 s'ouvre et prend l'écran : lance-le quand tu n'utilises pas le PC.</span></div>
+    <label class="check"><input type="checkbox" id="qClose" checked> Fermer CS2 à la fin</label>
+    <button class="btn" id="qClear">Vider</button>
+    <button class="btn primary" id="qRun">Lancer le tournage dans CS2</button>
+  </section>`;
+}
 const resultLabel = (m) => ({ win: 'Victoire', loss: 'Défaite', draw: 'Égalité' }[m.result] || '');
 
 // Une ligne par match, façon historique Leetify : même présentation qu'il soit déjà analysé ou pas encore récupéré.
@@ -517,7 +532,7 @@ function matchDetail(m) {
           <button class="btn" data-choose="${esc(m.id)}">${choosing ? 'Prendre tous mes kills' : 'Choisir les kills'}</button>
           ${m.demoPath ? `<button class="btn" data-watch="${esc(m.id)}">Revoir le match en 2D</button><button class="btn" data-watch="${esc(m.id)}" data-cs2="1">Regarder dans CS2</button>` : ''}
         </div>
-        ${m.demoPath ? `<p class="sub">Tu préfères l'image du vrai jeu ? <button class="linkbtn" data-record="${esc(m.id)}">Filmer dans CS2</button> (CS2 doit être fermé : Fragbox l'ouvre lui-même).</p>` : ''}
+        ${m.demoPath ? `<p class="sub">Tu préfères l'image du vrai jeu ? <button class="linkbtn" data-enqueue="${esc(m.id)}">${cs2Queue.some((q) => q.id === m.id) ? 'Déjà dans la file de tournage CS2' : 'Ajouter à la file de tournage CS2'}</button> : tu lances le tournage quand tu veux, depuis la page Matchs.</p>` : ''}
         ${m.demoPath ? '' : '<p class="sub">La démo de ce match a été supprimée.</p>'}
       </div>`;
 
@@ -554,7 +569,7 @@ function matchDetail(m) {
         <span class="card-title">Manche ${c.round || ''}</span></button>`; }).join('')}</div>` : ''}
     <div class="kr-head"><h3 class="mh">Tes kills, manche par manche</h3>${clips.length ? `<button class="btn small" data-choose="${esc(m.id)}">${choosing ? 'Annuler' : 'Filmer d\'autres kills'}</button>` : ''}</div>
     ${rows ? `<div class="krounds">${rows}</div>` : '<p class="sub">Aucun kill trouvé dans ce match.</p>'}
-    ${choosing && clips.length ? `<div class="make-bar"><span><b>${sel.size}</b> kill${sel.size > 1 ? 's' : ''} choisi${sel.size > 1 ? 's' : ''}</span><span class="spacer"></span><button class="btn" data-record="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'} title="Ouvre CS2 (fermé au départ) et filme dans le vrai jeu">Filmer dans CS2</button><button class="btn primary" data-render3d="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'} title="Filmé dans la carte 3D de Fragbox, sans lancer CS2">Créer les clips</button></div>` : ''}
+    ${choosing && clips.length ? `<div class="make-bar"><span><b>${sel.size}</b> kill${sel.size > 1 ? 's' : ''} choisi${sel.size > 1 ? 's' : ''}</span><span class="spacer"></span><button class="btn" data-enqueue="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'} title="Filmés plus tard dans le vrai jeu, quand tu lances la file">Ajouter à la file CS2</button><button class="btn primary" data-render3d="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'} title="Filmé dans la carte 3D de Fragbox, sans lancer CS2">Créer les clips</button></div>` : ''}
   </div>`;
 }
 
@@ -597,6 +612,7 @@ async function viewMatches() {
       ${ready ? '<button class="btn primary" id="sync">Chercher mes nouveaux matchs</button>' : '<button class="btn" id="goSetup">Relier mon compte Steam</button>'}
     </div>
     ${(st.pendingCodes || []).length && !botOk ? `<div class="notice"><b>${st.pendingCodes.length} match${st.pendingCodes.length > 1 ? 's' : ''} en attente.</b> Steam les a trouvés, mais pour télécharger leurs démos Fragbox doit être connecté à un compte Steam (ton compte ou un compte secondaire), dans « Récupération des matchs » en bas de la page. <button class="btn small" data-qr="1">Connecter mon compte Steam</button></div>` : ''}
+    ${queueBar()}
     <div class="log" id="log">${state.log.slice(-8).map((l) => `<div>${esc(l)}</div>`).join('')}</div>
     ${list ? `<div class="mlist">${list}</div>` : '<div class="empty"><h2>Aucun match pour l\'instant</h2><p>Télécharge un match dans CS2 (onglet Regarder, puis Tes matchs) : il apparaîtra ici tout seul.</p></div>'}
     ${list ? `<details class="setup" id="setupBox"${ready && botOk ? '' : ''}><summary>Récupération des matchs</summary><div class="form">${setup}</div></details>` : `<div class="form" id="setupBox">${setup}</div>`}
@@ -695,6 +711,29 @@ function bindMatchActions() {
     sync.disabled = true; sync.textContent = 'Recherche…';
     await act(() => api.call('cs2:sync'), (r) => (r.length ? `${r.length} match(s) ajouté(s).` : 'Tout est à jour.'));
     await loadMatches(); rerender();
+  };
+  $$('[data-enqueue]').forEach((b) => b.onclick = () => {
+    const m = state.matches.find((x) => x.id === b.dataset.enqueue);
+    const ticks = [...selOf(m)];
+    if (!ticks.length) return toast('Choisis au moins un kill.', 'err');
+    const i = cs2Queue.findIndex((q) => q.id === m.id);
+    const item = { id: m.id, map: m.map, ticks };
+    if (i >= 0) cs2Queue[i] = item; else cs2Queue.push(item);
+    saveCs2Queue(); toast(`${m.map} ajouté à la file de tournage CS2 (${ticks.length} kill${ticks.length > 1 ? 's' : ''}).`, 'ok'); rerender();
+  });
+  const qClear = $('#qClear'); if (qClear) qClear.onclick = () => { cs2Queue.splice(0); saveCs2Queue(); rerender(); };
+  const qRun = $('#qRun');
+  if (qRun) qRun.onclick = async () => {
+    qRun.disabled = true; qRun.textContent = 'Tournage en cours…';
+    toast("CS2 va s'ouvrir : ne touche plus au PC jusqu'à la fin.");
+    const r = await act(() => api.call('cs2:recordQueue', cs2Queue.slice(), { closeAfter: $('#qClose')?.checked !== false }),
+      (x) => `Tournage terminé : ${x.clips} clip${x.clips > 1 ? 's' : ''} dans ta bibliothèque.`);
+    if (r) {
+      const failed = new Set((r.errors || []).map((e) => e.id));
+      const keep = cs2Queue.filter((q) => failed.has(q.id)); cs2Queue.splice(0, cs2Queue.length, ...keep); saveCs2Queue();
+      if (failed.size) toast(`${failed.size} match(s) n'ont pas pu être filmés et restent dans la file.`, 'err');
+    }
+    await loadMatches(); await loadClips(); rerender();
   };
   $$('[data-render3d]').forEach((b) => b.onclick = () => { const m = state.matches.find((x) => x.id === b.dataset.render3d); render3DClips(m, [...selOf(m)]); });
   $$('[data-record]').forEach((b) => b.onclick = async () => {
