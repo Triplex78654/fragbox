@@ -1,0 +1,182 @@
+//! Steam en Rust : connexion par QR code (appli Steam du téléphone) et coordinateur de CS2,
+//! pour obtenir l'adresse des démos et tes rangs.
+use crate::{cs2, ctx, settings};
+use anyhow::{anyhow, Result};
+use base64::Engine;
+use bytes::{Buf, BytesMut};
+use once_cell::sync::Lazy;
+use serde_json::{json, Value};
+use std::fmt::Debug;
+use std::io::Write;
+use std::sync::Mutex;
+use std::time::Duration;
+use steam_vent::message::{EncodableMessage, MalformedBody};
+use steam_vent::{Connection, ConnectionTrait, GameCoordinator, NetMessage, NetMessageHeader, ServerList};
+use steam_vent_proto::csgo::cstrike15_gcmessages::{
+    CMsgGCCStrike15_v2_ClientRequestPlayersProfile, CMsgGCCStrike15_v2_MatchList, CMsgGCCStrike15_v2_MatchListRequestFullGameInfo,
+    CMsgGCCStrike15_v2_MatchmakingGC2ClientHello, CMsgGCCStrike15_v2_PlayersProfile, ECsgoGCMsg, PlayerRankingInfo,
+};
+use steam_vent_proto::csgo::gcsdk_gcmessages::CMsgClientHello;
+use steam_vent_proto::csgo::GCHandshake;
+use steam_vent_proto_common::protobuf::Message;
+
+const API: &str = "https://api.steampowered.com/IAuthenticationService";
+
+// ---------- Messages du coordinateur sans « kind » fourni par la bibliothèque ----------
+
+macro_rules! gc_msg {
+    ($name:ident, $inner:ty, $kind:ident) => {
+        #[derive(Debug)]
+        struct $name($inner);
+        impl EncodableMessage for $name {
+            fn read_body(data: BytesMut, _h: &NetMessageHeader) -> Result<Self, MalformedBody> {
+                <$inner>::parse_from_reader(&mut data.reader()).map($name).map_err(|e| MalformedBody::new(ECsgoGCMsg::$kind, e))
+            }
+            fn write_body<W: Write>(&self, mut w: W) -> Result<(), std::io::Error> {
+                self.0.write_to_writer(&mut w).map_err(std::io::Error::other)
+            }
+            fn encode_size(&self) -> usize { self.0.compute_size() as usize }
+        }
+        impl NetMessage for $name {
+            type KindEnum = ECsgoGCMsg;
+            const KIND: Self::KindEnum = ECsgoGCMsg::$kind;
+            const IS_PROTOBUF: bool = true;
+        }
+    };
+}
+gc_msg!(RequestGame, CMsgGCCStrike15_v2_MatchListRequestFullGameInfo, k_EMsgGCCStrike15_v2_MatchListRequestFullGameInfo);
+gc_msg!(MatchList, CMsgGCCStrike15_v2_MatchList, k_EMsgGCCStrike15_v2_MatchList);
+gc_msg!(RequestProfile, CMsgGCCStrike15_v2_ClientRequestPlayersProfile, k_EMsgGCCStrike15_v2_ClientRequestPlayersProfile);
+gc_msg!(PlayersProfile, CMsgGCCStrike15_v2_PlayersProfile, k_EMsgGCCStrike15_v2_PlayersProfile);
+gc_msg!(ClientHello, CMsgGCCStrike15_v2_MatchmakingGC2ClientHello, k_EMsgGCCStrike15_v2_MatchmakingGC2ClientHello);
+
+// ---------- Connexion par QR code ----------
+
+static QR_RUN: Lazy<Mutex<u64>> = Lazy::new(|| Mutex::new(0));
+
+fn steamid_from_jwt(token: &str) -> String {
+    token.split('.').nth(1)
+        .and_then(|p| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(p.trim_end_matches('=')).ok())
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .map(|v| ctx::s(&v, "sub")).unwrap_or_default()
+}
+
+/// Démarre une connexion par QR code ; renvoie l'image à afficher. L'avancement arrive par l'événement « cs2:qr ».
+pub async fn qr_start() -> Result<Value> {
+    let client = reqwest::Client::new();
+    let r: Value = client.post(format!("{API}/BeginAuthSessionViaQR/v1"))
+        .form(&[("device_friendly_name", "Fragbox"), ("platform_type", "1")]).send().await?.json().await?;
+    let resp = &r["response"];
+    let (client_id, request_id, url) = (ctx::s(resp, "client_id"), ctx::s(resp, "request_id"), ctx::s(resp, "challenge_url"));
+    if client_id.is_empty() || url.is_empty() { return Err(anyhow!("Steam n'a pas répondu à la demande de QR code.")); }
+    let interval = resp["interval"].as_f64().unwrap_or(5.0).max(1.0);
+    let run = { let mut g = QR_RUN.lock().unwrap(); *g += 1; *g };
+    let image = qr_image(&url)?;
+    tokio::spawn(async move {
+        let mut client_id = client_id;
+        let started = std::time::Instant::now();
+        let mut scanned = false;
+        loop {
+            tokio::time::sleep(Duration::from_secs_f64(interval)).await;
+            if *QR_RUN.lock().unwrap() != run { return; }
+            if started.elapsed() > Duration::from_secs(180) { ctx::emit("cs2:qr", json!({ "status": "expired" })); return; }
+            let res = client.post(format!("{API}/PollAuthSessionStatus/v1")).form(&[("client_id", client_id.as_str()), ("request_id", request_id.as_str())]).send().await;
+            let Ok(res) = res else { continue };
+            let Ok(j) = res.json::<Value>().await else { continue };
+            let p = &j["response"];
+            let next = ctx::s(p, "new_client_id");
+            if !next.is_empty() { client_id = next; }
+            if ctx::b(p, "had_remote_interaction") && !scanned { scanned = true; ctx::emit("cs2:qr", json!({ "status": "scanned" })); }
+            let refresh = ctx::s(p, "refresh_token");
+            if !refresh.is_empty() {
+                let account = ctx::s(p, "account_name");
+                let sid = steamid_from_jwt(&refresh);
+                let me = settings::get_str(&["steam", "steamId64"]);
+                let is_main = me.is_empty() || me == sid;
+                settings::save(json!({ "steam": { "botRefreshToken": refresh, "botUser": account, "botIsMain": is_main } }));
+                if me.is_empty() && !sid.is_empty() { settings::save(json!({ "steam": { "steamId64": sid } })); }
+                ctx::emit("cs2:qr", json!({ "status": "done", "account": account, "isMain": is_main }));
+                ctx::log(format!("Compte Steam {account} connecté."));
+                tokio::spawn(async { if let Err(e) = cs2::sync_matches(false).await { ctx::log(e.to_string()); } let _ = refresh_ranks().await; });
+                return;
+            }
+        }
+    });
+    Ok(json!({ "image": image }))
+}
+
+pub fn qr_cancel() { *QR_RUN.lock().unwrap() += 1; }
+
+fn qr_image(url: &str) -> Result<String> {
+    let code = qrcode::QrCode::new(url.as_bytes())?;
+    let svg = code.render::<qrcode::render::svg::Color>().min_dimensions(280, 280).quiet_zone(true)
+        .dark_color(qrcode::render::svg::Color("#111318")).light_color(qrcode::render::svg::Color("#FFFFFF")).build();
+    Ok(format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg)))
+}
+
+async fn access_token() -> Result<(String, String)> {
+    let st = settings::load()["steam"].clone();
+    let refresh = ctx::s(&st, "botRefreshToken");
+    if refresh.is_empty() { return Err(anyhow!("Connecte d'abord un compte Steam (Matchs CS2 → Récupération des matchs).")); }
+    let sid = steamid_from_jwt(&refresh);
+    let r: Value = reqwest::Client::new().post(format!("{API}/GenerateAccessTokenForApp/v1"))
+        .form(&[("refresh_token", refresh.as_str()), ("steamid", sid.as_str()), ("renewal_type", "0")]).send().await?.json().await?;
+    let token = ctx::s(&r["response"], "access_token");
+    if token.is_empty() { return Err(anyhow!("La connexion Steam a expiré : reconnecte ton compte avec le QR code.")); }
+    Ok((ctx::s(&st, "botUser"), token))
+}
+
+// ---------- Coordinateur de CS2 ----------
+
+async fn gc_connect() -> Result<(Connection, GameCoordinator, Option<CMsgGCCStrike15_v2_MatchmakingGC2ClientHello>)> {
+    let (account, token) = access_token().await?;
+    let servers = ServerList::discover().await.map_err(|e| anyhow!("Steam injoignable : {e}"))?;
+    let conn = Connection::access(&servers, &account, &token).await.map_err(|e| anyhow!("Connexion Steam impossible : {e}"))?;
+    ctx::log("Compte Steam connecté, ouverture de CS2 côté serveur…");
+    let hello_wait = conn.one::<ClientHello>();
+    let (gc, _welcome) = tokio::time::timeout(Duration::from_secs(60), conn.game_coordinator(&GCHandshake {
+        hello: CMsgClientHello { version: Some(2_000_651), client_session_need: Some(0), client_launcher: Some(0), steam_launcher: Some(0), ..Default::default() },
+    })).await.map_err(|_| anyhow!("Le coordinateur de CS2 ne répond pas. Réessaie dans quelques minutes."))?.map_err(|e| anyhow!("Coordinateur de CS2 : {e}"))?;
+    let _ = hello_wait;
+    let hello = tokio::time::timeout(Duration::from_secs(8), gc.one::<ClientHello>()).await.ok().and_then(|r| r.ok()).map(|h| h.0);
+    ctx::log("Connecté au coordinateur de CS2.");
+    Ok((conn, gc, hello))
+}
+
+fn save_rank_infos(list: &[PlayerRankingInfo]) {
+    let v: Vec<(u32, u32, u32)> = list.iter().map(|r| (r.rank_type_id(), r.rank_id(), r.wins())).collect();
+    cs2::save_ranks(&v);
+}
+
+/// Adresse de la démo d'un match (le coordinateur la garde quelques semaines).
+pub async fn demo_url_for(share_code: &str) -> Result<(String, Option<String>)> {
+    let (_conn, gc, hello) = gc_connect().await?;
+    if let Some(h) = &hello { if settings::load()["steam"]["botIsMain"].as_bool() == Some(true) { save_rank_infos(&if h.rankings.is_empty() { h.ranking.clone().into_option().into_iter().collect() } else { h.rankings.clone() }); } }
+    let (match_id, outcome, token) = cs2::decode_share_code(share_code);
+    let wait = gc.one::<MatchList>();
+    gc.send(RequestGame(CMsgGCCStrike15_v2_MatchListRequestFullGameInfo {
+        matchid: match_id.parse().ok(), outcomeid: outcome.parse().ok(), token: Some(token as u32), ..Default::default()
+    })).await.map_err(|e| anyhow!("{e}"))?;
+    let list = tokio::time::timeout(Duration::from_secs(30), wait).await.map_err(|_| anyhow!("Pas de réponse de CS2 pour ce match."))?.map_err(|e| anyhow!("{e}"))?.0;
+    let m = list.matches.first().ok_or_else(|| anyhow!("Valve ne garde plus la démo de ce match (elles expirent après quelques semaines)."))?;
+    let url = m.roundstats_legacy.as_ref().and_then(|r| r.map.clone()).filter(|s| !s.is_empty())
+        .or_else(|| m.roundstatsall.iter().filter_map(|r| r.map.clone()).filter(|s| !s.is_empty()).last())
+        .ok_or_else(|| anyhow!("Valve ne garde plus la démo de ce match (elles expirent après quelques semaines)."))?;
+    let time = m.matchtime.map(|t| chrono::DateTime::from_timestamp(t as i64, 0).map(|d| d.to_rfc3339()).unwrap_or_default());
+    Ok((url, time))
+}
+
+/// Rangs Premier, compétitif et ailiers de ton compte.
+pub async fn refresh_ranks() -> Result<Value> {
+    let (_conn, gc, hello) = gc_connect().await?;
+    let me = settings::get_str(&["steam", "steamId64"]);
+    if let Some(h) = hello { if !h.rankings.is_empty() || h.ranking.is_some() { save_rank_infos(&if h.rankings.is_empty() { h.ranking.clone().into_option().into_iter().collect() } else { h.rankings.clone() }); } }
+    if let Ok(sid) = me.parse::<u64>() {
+        let wait = gc.one::<PlayersProfile>();
+        gc.send(RequestProfile(CMsgGCCStrike15_v2_ClientRequestPlayersProfile { account_id: Some((sid - 76561197960265728) as u32), request_level: Some(32), ..Default::default() })).await.ok();
+        if let Ok(Ok(p)) = tokio::time::timeout(Duration::from_secs(15), wait).await {
+            for prof in p.0.account_profiles { save_rank_infos(&if prof.rankings.is_empty() { prof.ranking.clone().into_option().into_iter().collect() } else { prof.rankings.clone() }); }
+        }
+    }
+    Ok(cs2::load_ranks())
+}

@@ -1,0 +1,44 @@
+name: Build Windows (Tauri)
+
+on:
+  push:
+    branches: [tauri]
+    paths: ['src-tauri/**', 'core/**', 'ui/**', 'vendor/**', 'Cargo.toml', '.github/workflows/tauri.yml']
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: FFmpeg livré avec l'app
+        shell: bash
+        run: |
+          mkdir -p ff && cd ff && npm init -y >/dev/null && npm i ffmpeg-static@5.2.0 >/dev/null
+          mkdir -p ../src-tauri/binaries
+          cp node_modules/ffmpeg-static/ffmpeg.exe ../src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe
+      - name: Construire l'installeur
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        shell: bash
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            # Sans clé de signature : installeur seul, sans fichiers de mise à jour.
+            npx -y @tauri-apps/cli@2 build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          else
+            npx -y @tauri-apps/cli@2 build
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fragbox-Tauri
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/*.sig

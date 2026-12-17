@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Fragbox</title>
+<link rel="stylesheet" href="vendor/fonts/fonts.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="titlebar" aria-hidden="true"></div>
+<div class="shell">
+  <nav class="side" aria-label="Navigation principale">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><span>Fragbox</span></div>
+    <div class="nav">
+      <button class="nav-item" data-view="library"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Bibliothèque</button>
+      <button class="nav-item" data-view="matches"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Matchs CS2</button>
+      <button class="nav-item" data-view="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Mes stats</button>
+      <button class="nav-item" data-view="movies"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/></svg>Frag movies<span class="badge" id="queueCount" hidden></span></button>
+      <button class="nav-item" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Réglages</button>
+    </div>
+    <div class="games">
+      <span class="side-label">Jeux</span>
+      <div id="gameList"></div>
+    </div>
+    <div class="side-foot">
+      <div class="update-card" id="updateCard" hidden>
+        <span class="update-title" id="updateTitle">Mise à jour disponible</span>
+        <span class="rec-sub" id="updateSub"></span>
+        <div class="progress" id="updateBar" hidden><div></div></div>
+        <button class="btn small primary" id="updateBtn">Mettre à jour</button>
+      </div>
+      <div class="rec-card" id="recCard">
+        <div class="rec-line"><span class="dot" id="recDot"></span><span id="recTitle">Enregistrement arrêté</span></div>
+        <span class="rec-sub" id="recSub">Lance un jeu pour démarrer.</span>
+        <div class="rec-actions">
+          <button class="btn small" id="recToggle">Démarrer</button>
+          <button class="btn small ghost" id="clipBtn">Clipper</button>
+        </div>
+      </div>
+      <div class="voice-line" id="voiceLine"><span class="mic" aria-hidden="true"></span><span id="voiceText">Commande vocale éteinte</span></div>
+    </div>
+  </nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<dialog id="dialog"></dialog>
+<script src="vendor/vosk.js"></script>
+<script src="bridge.js"></script>
+<script src="vendor/three.min.js"></script>
+<script src="vendor/GLTFLoader.js"></script>
+<script src="vendor/OrbitControls.js"></script>
+<script src="voice.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Fragbox",
+  "version": "0.3.0",
+  "identifier": "fr.fragbox.app",
+  "build": { "frontendDist": "../ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      { "label": "main", "title": "Fragbox", "width": 1440, "height": 900, "minWidth": 1100, "minHeight": 700, "backgroundColor": "#14161B", "center": true }
+    ],
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost fbx: http://fbx.localhost blob: data:; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' asset: http://asset.localhost blob:; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost fbx: http://fbx.localhost asset: http://asset.localhost blob: data:",
+      "assetProtocol": { "enable": true, "scope": ["**"] }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "externalBin": ["binaries/ffmpeg"],
+    "createUpdaterArtifacts": true,
+    "publisher": "Fragbox",
+    "shortDescription": "Clips de jeu, démos CS2, stats et replays",
+    "windows": { "nsis": { "installMode": "currentUser", "languages": ["French"], "displayLanguageSelector": false } }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDczNUVERjRFMDk1RDhFMkQKUldRdGpsMEpUdDllY3dVRXdIQ0tFUXoxK3JhaXZ5RzRhZWFWbU9CVjdpOUVuYjZtaDdBSDU0OW0K",
+      "endpoints": ["https://github.com/Triplex78654/fragbox/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  }
+}
