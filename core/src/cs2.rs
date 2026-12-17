@@ -271,6 +271,8 @@ static SYNCING: Lazy<Mutex<bool>> = Lazy::new(|| Mutex::new(false));
 
 pub async fn sync_matches(quiet: bool) -> Result<Vec<Value>> {
     if *SYNCING.lock().unwrap() { return Ok(vec![]); }
+    // Leetify d'abord : ses stats arrivent sans démo et sans connexion au jeu.
+    if crate::leetify::has_key() { if let Err(e) = crate::leetify::sync().await { ctx::log(format!("Leetify : {e}")); } }
     if ctx::b(&settings::load()["steam"], "botIsMain") && recorder::cs2_running() {
         return Err(anyhow!("Ferme CS2 pour récupérer tes démos : avec ton compte principal, Steam te déconnecterait de la partie."));
     }
@@ -303,7 +305,12 @@ async fn do_sync(quiet: bool) -> Result<Vec<Value>> {
         let (match_id, _, _) = decode_share_code(&code);
         let mut m = all.iter().find(|x| ctx::s(x, "id") == match_id && x["remote"].as_bool() == Some(true)).cloned()
             .unwrap_or_else(|| json!({ "id": match_id, "shareCode": code, "remote": true, "map": "Match CS2", "addedAt": chrono::Utc::now().to_rfc3339() }));
-        if let Ok(Value::Object(i)) = info { for (k, v) in i { if !v.is_null() { m[k.as_str()] = v; } } }
+        if let Ok(Value::Object(i)) = info { for (k, v) in i {
+            if v.is_null() { continue; }
+            // Les stats de Leetify (plus complètes) ne sont pas remplacées par le simple tableau de Steam.
+            if k == "stats" && m["stats"]["source"].as_str() == Some("leetify") { continue; }
+            m[k.as_str()] = v;
+        } }
         save_match(&m);
         added.push(m);
     }

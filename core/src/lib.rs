@@ -5,6 +5,7 @@ pub mod demo;
 pub mod gsi;
 pub mod editor;
 pub mod ffmpeg;
+pub mod leetify;
 pub mod library;
 pub mod loopback;
 pub mod map3d;

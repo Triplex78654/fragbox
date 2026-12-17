@@ -12,7 +12,7 @@ pub fn defaults() -> Value {
         "encoder": "auto", "captureMethod": "ddagrab", "monitorIndex": 0,
         "recordOnlyInGame": true, "autoRecord": true, "hotkey": "F8",
         "micDevice": "", "gameAudioDevice": "__loopback__",
-        "voiceEnabled": true, "voiceWords": ["clip ça", "clippe ça", "clip"], "clipSound": true, "autoClipCs2": true, "autoClipMin": 2,
+        "voiceEnabled": true, "voiceWords": ["clip ça", "clippe ça", "clip"], "clipSound": true, "leetifyKey": "", "autoClipCs2": true, "autoClipMin": 2,
         "steam": { "pendingCodes": [], "apiKey": "", "steamId64": "", "authCode": "", "lastShareCode": "",
                    "botUser": "", "botRefreshToken": "", "botIsMain": false, "playerName": "" },
         "cs2Path": "", "keepDemos": true, "discordWebhook": "",
@@ -84,6 +84,9 @@ pub fn public_view() -> Value {
     if !ctx::s(&s["steam"], "botRefreshToken").is_empty() {
         s["steam"]["botRefreshToken"] = json!("connecté");
     }
+    // La clé Leetify ne repart jamais vers l'interface.
+    let has = !ctx::s(&s, "leetifyKey").is_empty();
+    s["leetifyKey"] = json!(if has { "connectée" } else { "" });
     s
 }
 

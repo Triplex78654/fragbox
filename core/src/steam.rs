@@ -202,6 +202,18 @@ pub async fn match_infos(codes: &[String]) -> Result<Vec<(String, Result<Value>)
                 .or_else(|| m.roundstats_legacy.as_ref().and_then(|r| r.reservation.as_ref()).map(|x| x.account_ids.clone())).unwrap_or_default();
             let mut v = json!({ "demoUrl": url, "playedAt": time, "expired": url.is_none() });
             if let Some(u) = &url { if let Some(map) = map_from_demo_start(u).await { v["mapCode"] = json!(map); v["map"] = json!(cs2::map_name(&map)); } }
+            // Tableau des 10 joueurs fourni par Steam (sans la démo) : kills, morts, assists, têtes, MVP.
+            if let Some(r) = last {
+                let players: Vec<Value> = ids.iter().enumerate().map(|(i, acc)| {
+                    let at = |a: &Vec<i32>| a.get(i).copied().unwrap_or(0) as i64;
+                    let k = at(&r.kills); let hs = at(&r.enemy_headshots);
+                    json!({ "id": (*acc as u64 + 76561197960265728).to_string(), "name": "", "team": if i < 5 { 3 } else { 2 },
+                        "k": k, "d": at(&r.deaths), "a": at(&r.assists), "hs": if k > 0 { (hs as f64 / k as f64 * 100.0).round() } else { 0.0 },
+                        "mvps": at(&r.mvps), "score": at(&r.scores), "rating": Value::Null, "adr": Value::Null, "kast": Value::Null,
+                        "open": { "won": 0, "att": 0 }, "clutch": { "won": 0, "att": 0 }, "roundImpact": [], "multi": {} })
+                }).collect();
+                if !players.is_empty() { v["stats"] = json!({ "version": 0, "partial": true, "source": "steam", "players": players }); }
+            }
             if let (Some(r), Some(me)) = (last, me) {
                 if let Some(i) = ids.iter().position(|a| *a == me) {
                     let at = |a: &Vec<i32>| a.get(i).copied();
@@ -217,6 +229,22 @@ pub async fn match_infos(codes: &[String]) -> Result<Vec<(String, Result<Value>)
             Ok(v)
         }.await;
         out.push((code.clone(), r));
+    }
+    // Pseudos des joueurs, en une demande à l'API Steam (avec ta clé API Steam).
+    let key = settings::get_str(&["steam", "apiKey"]);
+    let mut all: Vec<String> = out.iter().filter_map(|(_, r)| r.as_ref().ok()).flat_map(|v| v["stats"]["players"].as_array().cloned().unwrap_or_default()).map(|p| ctx::s(&p, "id")).collect();
+    all.sort(); all.dedup();
+    if !key.is_empty() && !all.is_empty() {
+        let mut names = std::collections::HashMap::new();
+        for chunk in all.chunks(100) {
+            let url = format!("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?key={key}&steamids={}", chunk.join(","));
+            if let Ok(r) = reqwest::get(&url).await { if let Ok(j) = r.json::<Value>().await {
+                for p in j["response"]["players"].as_array().cloned().unwrap_or_default() { names.insert(ctx::s(&p, "steamid"), ctx::s(&p, "personaname")); }
+            } }
+        }
+        for (_, r) in out.iter_mut() { if let Ok(v) = r { if let Some(ps) = v["stats"]["players"].as_array_mut() {
+            for p in ps { let id = ctx::s(p, "id"); if let Some(n) = names.get(&id) { p["name"] = json!(n); } }
+        } } }
     }
     Ok(out)
 }

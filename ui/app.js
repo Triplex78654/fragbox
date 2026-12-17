@@ -451,13 +451,13 @@ function matchRow(m) {
   const hs = m.kills ? Math.round(((m.headshots || 0) / m.kills) * 100) : null;
   const img = m.mapImage;
   const status = m.remote
-    ? (m.expired ? '<span class="sub">Démo expirée chez Valve</span>'
+    ? (m.expired ? `<span class="sub">${m.source === 'faceit' ? 'Match FACEIT' : m.leetify ? 'Stats Leetify' : 'Démo expirée chez Valve'}</span>`
       : busy ? `<span class="fetching"><span class="spinner" aria-hidden="true"></span>${esc(busy)}</span>`
       : `<button class="btn small" data-fetch="${esc(m.id)}">Récupérer</button>`)
     : (m.highlights || []).slice(0, 3).map((h) => `<span class="pill${h.tag === 'Ace' ? ' ace' : ''}">${esc(h.tag)}</span>`).join('');
   const cell = (v, label, cls = '') => `<span class="kda ${cls}"><b>${v}</b><span>${label}</span></span>`;
   return `<article class="mrow${m.remote ? ' remote' : ''}">
-    <button class="mrow-link" ${m.remote ? 'disabled' : `data-goto="${esc(m.id)}"`} aria-label="${esc(`${m.map}, ${fmtWhen(m.playedAt)}`)}">
+    <button class="mrow-link" ${m.remote && !m.stats ? 'disabled' : `data-goto="${esc(m.id)}"`} aria-label="${esc(`${m.map}, ${fmtWhen(m.playedAt)}`)}">
       <span class="map-tile ${esc(m.result || '')}${img ? ' has-img' : ''}">${img ? `<img src="${fileUrl(img)}" alt="">` : `<span aria-hidden="true">${esc(m.map || 'CS2')}</span>`}</span>
       <span class="mrow-title"><b>${esc(m.map && m.map !== 'Match CS2' ? m.map : 'Carte inconnue')}</b><span class="sub">${esc(m.playedAt ? fmtWhen(m.playedAt) : 'Date inconnue')}</span></span>
       ${m.result ? `<span class="result ${esc(m.result)}">${resultLabel(m)}<b>${m.roundsWon} – ${m.roundsLost}</b></span>` : '<span class="result"><b>–</b></span>'}
@@ -1256,9 +1256,11 @@ function draw3D(t) {
 
 const RANK_NAMES = ['', 'Argent I', 'Argent II', 'Argent III', 'Argent IV', 'Argent Élite', 'Argent Élite Master', "Nova d'or I", "Nova d'or II", "Nova d'or III", "Nova d'or Master", 'Gardien I', 'Gardien II', 'Gardien Élite', 'Gardien Distingué', 'Aigle légendaire', 'Aigle légendaire Master', 'Suprême Master First Class', 'Élite globale'];
 const premierTier = (r) => (r >= 30000 ? 'gold' : r >= 25000 ? 'red' : r >= 20000 ? 'pink' : r >= 15000 ? 'purple' : r >= 10000 ? 'blue' : r >= 5000 ? 'sky' : 'grey');
-const fmtRating = (r) => (r > 0 ? `+${r.toFixed(2)}` : r.toFixed(2));
-const ratingBand = (r) => (r > 5.12 ? ['Excellent', 'great'] : r > 2.09 ? ['Bon', 'good'] : r >= -2.09 ? ['Dans la moyenne', 'avg'] : r >= -5.12 ? ['En dessous', 'sub'] : ['Difficile', 'poor']);
+const fmtRating = (r) => (r == null || Number.isNaN(r) ? '–' : r > 0 ? `+${r.toFixed(2)}` : r.toFixed(2));
+const ratingBand = (r) => (r == null ? ['', ''] : r > 5.12 ? ['Excellent', 'great'] : r > 2.09 ? ['Bon', 'good'] : r >= -2.09 ? ['Dans la moyenne', 'avg'] : r >= -5.12 ? ['En dessous', 'sub'] : ['Difficile', 'poor']);
 const meOf = (m) => m.stats?.players.find((p) => p.id === String(state.settings?.steam?.steamId64));
+// Stats complètes (calculées depuis la démo), à distinguer de celles venues de Leetify ou de Steam sans démo.
+const meFull = (m) => (m.stats?.partial ? null : meOf(m));
 
 function premierBadge(r) {
   return `<span class="premier ${premierTier(r)}"><b>${String(r).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')}</b></span>`;
@@ -1279,7 +1281,7 @@ function scoreboard(m) {
   const score = (tn) => (tn === myTeam ? m.roundsWon : m.roundsLost);
   const table = (tn) => `<div class="board-wrap"><div class="board-title ${tn === myTeam ? 'mine' : ''}"><b>${tn === myTeam ? 'Ton équipe' : 'Adversaires'}</b><span class="board-score">${score(tn) ?? ''}</span></div>
     <table class="board"><thead><tr><th scope="col">Joueur</th><th scope="col" title="Note d'impact façon Leetify">Note</th><th scope="col">K</th><th scope="col">D</th><th scope="col">A</th><th scope="col">+/-</th><th scope="col">ADR</th><th scope="col">KAST</th><th scope="col">HS</th><th scope="col" title="Duels d'ouverture gagnés / tentés">1ers duels</th><th scope="col">Clutchs</th><th scope="col" title="Note côté T / côté CT">T / CT</th></tr></thead><tbody>
-    ${m.stats.players.filter((p) => p.team === tn).map((p) => `<tr class="${p.id === me ? 'me' : ''}"><th scope="row">${esc(p.name)}</th><td class="r ${ratingBand(p.rating)[1]}">${fmtRating(p.rating)}</td><td>${p.k}</td><td>${p.d}</td><td>${p.a}</td><td class="${p.k - p.d > 0 ? 'pos' : p.k - p.d < 0 ? 'neg' : ''}">${p.k - p.d > 0 ? '+' : ''}${p.k - p.d}</td><td>${p.adr}</td><td>${p.kast} %</td><td>${p.hs} %</td><td>${p.open.won}/${p.open.att}</td><td>${p.clutch.won}/${p.clutch.att}</td><td class="sub">${p.ratingT != null ? `${fmtRating(p.ratingT)} / ${fmtRating(p.ratingCT)}` : '–'}</td></tr>`).join('')}
+    ${m.stats.players.filter((p) => p.team === tn).map((p) => `<tr class="${p.id === me ? 'me' : ''}"><th scope="row">${esc(p.name)}</th><td class="r ${ratingBand(p.rating)[1]}">${fmtRating(p.rating)}</td><td>${p.k}</td><td>${p.d}</td><td>${p.a}</td><td class="${p.k - p.d > 0 ? 'pos' : p.k - p.d < 0 ? 'neg' : ''}">${p.k - p.d > 0 ? '+' : ''}${p.k - p.d}</td><td>${p.adr ?? '–'}</td><td>${p.kast != null ? `${p.kast} %` : '–'}</td><td>${p.hs} %</td><td>${m.stats.partial ? '–' : `${p.open.won}/${p.open.att}`}</td><td>${m.stats.partial ? '–' : `${p.clutch.won}/${p.clutch.att}`}</td><td class="sub">${p.ratingT != null ? `${fmtRating(p.ratingT)} / ${fmtRating(p.ratingCT)}` : '–'}</td></tr>`).join('')}
   </tbody></table></div>`;
   return teams.map(table).join('');
 }
@@ -1342,17 +1344,21 @@ function viewMatch() {
   const me = meOf(m);
   const tab = state.matchTab || 'resume';
   const tabs = [['resume', 'Résumé'], ['rounds', 'Manches'], ['kills', 'Mes kills et clips'], ['duels', 'Duels'], ['util', 'Utilitaires']];
-  const body = tab === 'rounds' ? roundsTab(m) : tab === 'duels' ? duelsTab(m) : tab === 'util' ? utilTab(m) : tab === 'kills' ? matchDetail(m)
+  const needDemo = m.remote && tab !== 'resume' && !(tab === 'util' && m.stats?.source === 'leetify');
+  const busy = state.fetching?.[m.id];
+  const demoNote = `<div class="empty"><h2>Il faut la démo pour cette partie</h2><p>${m.expired ? (m.source === 'faceit' ? 'Les démos FACEIT ne se récupèrent pas encore dans Fragbox.' : 'Valve ne garde plus la démo de ce match : le résumé vient de ' + (m.stats?.source === 'leetify' ? 'Leetify' : 'Steam') + '.') : 'Récupère la démo pour voir les manches, les duels, tes kills et créer tes clips.'}</p>${m.expired ? '' : busy ? `<p class="fetching"><span class="spinner"></span>${esc(busy)}</p>` : `<button class="btn primary" data-fetch="${esc(m.id)}">Récupérer la démo</button>`}</div>`;
+  const body = needDemo ? demoNote : tab === 'rounds' ? roundsTab(m) : tab === 'duels' ? duelsTab(m) : tab === 'util' ? utilTab(m) : tab === 'kills' ? matchDetail(m)
     : `${me ? `<div class="kpis">
         <div class="kpi"><span>Ta note</span><b><span class="r ${ratingBand(me.rating)[1]}">${fmtRating(me.rating)}</span></b><small>${ratingBand(me.rating)[0]}</small></div>
         <div class="kpi"><span>K / D / A</span><b>${me.k} / ${me.d} / ${me.a}</b></div>
-        <div class="kpi"><span>ADR</span><b>${me.adr}</b></div><div class="kpi"><span>KAST</span><b>${me.kast} %</b></div>
+        <div class="kpi"><span>ADR</span><b>${me.adr ?? '–'}</b></div><div class="kpi"><span>KAST</span><b>${me.kast != null ? `${me.kast} %` : '–'}</b></div>
         <div class="kpi"><span>Tirs à la tête</span><b>${me.hs} %</b></div>
-        ${me.ratingT != null ? `<div class="kpi"><span>Côté T / CT</span><b>${fmtRating(me.ratingT)} <small>/</small> ${fmtRating(me.ratingCT)}</b></div>` : ''}
+        ${me.ratingT != null && me.ratingCT != null ? `<div class="kpi"><span>Côté T / CT</span><b>${fmtRating(me.ratingT)} <small>/</small> ${fmtRating(me.ratingCT)}</b></div>` : ''}
       </div>` : ''}
       ${(m.highlights || []).length ? `<div class="hl-row">${m.highlights.map((h) => `<span class="pill${h.tag === 'Ace' ? ' ace' : ''}">${esc(h.tag)} <small>manche ${h.round}</small></span>`).join('')}</div>` : ''}
       ${scoreboard(m)}
-      ${me ? `<section class="box"><h2>Ton impact, manche par manche</h2><div class="rbars">${me.roundImpact.map((v, i) => `<span title="Manche ${i + 1} : ${v > 0 ? '+' : ''}${v}" class="${v >= 0 ? 'up' : 'down'}" style="height:${Math.min(100, Math.abs(v))}%"></span>`).join('')}</div><p class="sub">Au-dessus de la ligne, tu as fait gagner des chances de victoire à ton équipe.</p></section>` : ''}`;
+      ${m.stats?.partial ? `<p class="sub">Stats venues de ${m.stats.source === 'leetify' ? 'Leetify' : 'Steam'}${m.leetify ? ` · <a href="#" data-ext="${esc(m.leetify.url)}">voir sur Leetify</a>` : ''}. ${m.remote && !m.expired ? 'Récupère la démo pour le détail des manches et tes clips.' : ''}</p>` : ''}
+      ${me && me.roundImpact?.length ? `<section class="box"><h2>Ton impact, manche par manche</h2><div class="rbars">${me.roundImpact.map((v, i) => `<span title="Manche ${i + 1} : ${v > 0 ? '+' : ''}${v}" class="${v >= 0 ? 'up' : 'down'}" style="height:${Math.min(100, Math.abs(v))}%"></span>`).join('')}</div><p class="sub">Au-dessus de la ligne, tu as fait gagner des chances de victoire à ton équipe.</p></section>` : ''}`;
   main.innerHTML = `<div class="page match-page">
     <header class="match-hero ${esc(m.result || '')}" ${m.mapImage ? `style="--hero:url('${fileUrl(m.mapImage)}')"` : ''}>
       <button class="btn small" data-go="matches">← Matchs</button>
@@ -1361,8 +1367,9 @@ function viewMatch() {
         <div class="hero-score ${esc(m.result || '')}"><span>${resultLabel(m)}</span><b>${m.roundsWon ?? '–'} : ${m.roundsLost ?? '–'}</b></div>
       </div>
       <div class="actions">
+        ${m.remote && !m.expired ? `<button class="btn primary" data-fetch="${esc(m.id)}" ${state.fetching?.[m.id] ? 'disabled' : ''}>${state.fetching?.[m.id] ? esc(state.fetching[m.id]) : 'Récupérer la démo'}</button>` : ''}
         ${m.demoPath ? `<button class="btn" data-watch="${esc(m.id)}">Revoir en 2D / 3D</button><button class="btn" data-watch="${esc(m.id)}" data-cs2="1">Regarder dans CS2</button>` : ''}
-        <button class="btn primary" data-tab="kills">Créer mes clips</button>
+        ${m.remote ? '' : '<button class="btn primary" data-tab="kills">Créer mes clips</button>'}
       </div>
     </header>
     <nav class="tabs" aria-label="Sections du match">${tabs.map(([k, l]) => `<button class="tab${k === tab ? ' on' : ''}" data-tab="${k}" aria-current="${k === tab ? 'page' : 'false'}">${l}</button>`).join('')}</nav>
@@ -1376,8 +1383,9 @@ function viewMatch() {
 async function viewStats() {
   const ranks = await api.call('cs2:ranks').catch(() => ({ history: [] }));
   const st = state.settings?.steam || {};
-  const games = state.matches.filter((m) => meOf(m)).slice(0, 30);
-  const sum = (f) => games.reduce((s, m) => s + (f(meOf(m)) || 0), 0);
+  // Aperçu détaillé : seulement les matchs analysés depuis leur démo (les autres n'ont pas toutes les stats).
+  const games = state.matches.filter((m) => meFull(m)).slice(0, 30);
+  const sum = (f) => games.reduce((s, m) => s + (f(meFull(m)) || 0), 0);
   const n = games.length;
   const name = st.playerName || (n ? meOf(games[0]).name : 'Toi');
   const rounds = sum((p) => p.rounds) || 1;
@@ -1428,7 +1436,7 @@ async function viewStats() {
   const row = (label, value) => `<div class="srow"><span>${label}</span><b>${value}</b></div>`;
 
   const stab = state.statsTab || 'apercu';
-  const all = state.matches.filter((m) => meOf(m));
+  const all = state.matches.filter((m) => meOf(m)?.rating != null);
   let otherTab = '';
   if (stab === 'cartes') {
     const mm = new Map();
@@ -1644,6 +1652,10 @@ async function viewSettings() {
       <div class="acc"><div class="acc-head"><b>Steam</b>${steamState}</div>
         <p class="sub">Récupère tous tes matchs CS2, leurs démos et tes rangs Premier et compétitifs. Connexion par QR code avec l'appli Steam : pas de mot de passe.</p>
         <div class="actions"><button class="btn ${stm?.connected && stm?.valid ? '' : 'primary'}" type="button" data-qr="1">${stm?.connected ? 'Reconnecter' : 'Connecter'}</button>${stm?.connected ? '<button class="btn" type="button" id="steamOut">Déconnecter</button>' : ''}</div></div>
+      <div class="acc"><div class="acc-head"><b>Leetify</b>${s.leetifyKey ? '<span class="acc-state on">Relié</span>' : '<span class="acc-state off">Pas relié</span>'}</div>
+        <p class="sub">Les stats de tous tes matchs analysés par Leetify (note, ADR, aim…), sans télécharger les démos. Clé gratuite : connecte-toi sur leetify.com avec Steam, puis <a href="#" data-ext="https://leetify.com/app/developer">leetify.com/app/developer</a>.</p>
+        ${s.leetifyKey ? `<div class="actions"><button class="btn primary" type="button" id="ltSync">Importer mes matchs</button><button class="btn" type="button" id="ltForget">Retirer la clé</button></div>`
+          : `<label class="field">Clé API Leetify<input type="password" id="ltKey" autocomplete="off" placeholder="Colle ta clé ici"></label><div class="actions"><button class="btn primary" type="button" id="ltSave">Vérifier et enregistrer</button></div>`}</div>
       <div class="acc"><div class="acc-head"><b>Discord</b>${linked(!!s.discordWebhook)}</div>
         <p class="sub">Envoie tes clips dans un salon de ton serveur en un clic.</p>
         <div class="actions"><button class="btn" type="button" data-scroll="share">Configurer</button></div></div>
@@ -1721,6 +1733,15 @@ async function viewSettings() {
   bindCommon();
   $$('#accounts [data-qr]').forEach((b) => b.onclick = async () => { await qrBox(); });
   $$('[data-scroll]').forEach((b) => b.onclick = () => document.getElementById(b.dataset.scroll)?.scrollIntoView({ behavior: 'smooth' }));
+  $$('#accounts [data-ext]').forEach((x) => x.onclick = (ev) => { ev.preventDefault(); api.call('app:openExternal', x.dataset.ext); });
+  const lts = $('#ltSave'); if (lts) lts.onclick = async () => {
+    lts.disabled = true; lts.textContent = 'Vérification…';
+    try { await api.call('leetify:validate', $('#ltKey').value); state.settings = await api.call('settings:get'); toast('Clé Leetify enregistrée. Import de tes matchs…'); const n = await api.call('leetify:sync'); toast(`Leetify : ${n} match(s) ajouté(s).`); await loadMatches(); }
+    catch (e) { toast(e.message, 'err'); }
+    viewSettings();
+  };
+  const ltsy = $('#ltSync'); if (ltsy) ltsy.onclick = async () => { ltsy.disabled = true; ltsy.textContent = 'Import…'; try { const n = await api.call('leetify:sync'); toast(n ? `Leetify : ${n} match(s) ajouté(s) ou complété(s).` : 'Tout est déjà à jour.'); await loadMatches(); } catch (e) { toast(e.message, 'err'); } viewSettings(); };
+  const ltf = $('#ltForget'); if (ltf) ltf.onclick = async () => { await api.call('leetify:forget'); state.settings = await api.call('settings:get'); viewSettings(); };
   const out = $('#steamOut'); if (out) out.onclick = async () => {
     if (!(await confirmBox('Déconnecter Steam ?', 'Fragbox ne pourra plus récupérer tes matchs ni tes rangs tant que tu ne te reconnectes pas.', 'Déconnecter'))) return;
     await api.call('accounts:steamLogout'); state.settings = await api.call('settings:get'); state.accounts = null; viewSettings();

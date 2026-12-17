@@ -85,6 +85,7 @@ async fn dispatch(app: &AppHandle, ch: &str, a: &[Value]) -> anyhow::Result<Valu
             let mut patch = arg(a, 0);
             if patch["r2"]["secretAccessKey"].as_str() == Some("••••••••") { patch["r2"].as_object_mut().map(|o| o.remove("secretAccessKey")); }
             if patch.get("steam").is_some() { patch["steam"].as_object_mut().map(|o| o.remove("botRefreshToken")); }
+            patch.as_object_mut().map(|o| o.remove("leetifyKey"));
             let before = settings::load();
             let after = settings::save(patch.clone());
             if patch.get("hotkey").is_some() && patch["hotkey"] != before["hotkey"] { register_hotkey(app); }
@@ -139,7 +140,10 @@ async fn dispatch(app: &AppHandle, ch: &str, a: &[Value]) -> anyhow::Result<Valu
         "cs2:watch" => json!(cs2::watch_demo(&arg_s(a, 0)).await?),
         "cs2:replay" => cs2::replay_data(&arg_s(a, 0)).await?,
         "cs2:qrStart" => steam::qr_start().await?,
-        "accounts:status" => steam::accounts_status().await,
+        "accounts:status" => { let mut v = steam::accounts_status().await; v["leetify"] = serde_json::json!({ "connected": fragbox_core::leetify::has_key() }); v }
+        "leetify:validate" => fragbox_core::leetify::validate(&arg_s(a, 0)).await?,
+        "leetify:sync" => serde_json::json!(fragbox_core::leetify::sync().await?),
+        "leetify:forget" => { settings::save(serde_json::json!({ "leetifyKey": "" })); serde_json::json!(true) }
         "accounts:steamLogout" => steam::steam_logout(),
         "cs2:qrCancel" => { steam::qr_cancel(); json!(true) }
         "cs2:ranks" => cs2::load_ranks(),
