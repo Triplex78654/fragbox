@@ -49,6 +49,19 @@ function toast(msg, kind = '') {
   setTimeout(() => el.remove(), kind === 'err' ? 8000 : 4000);
 }
 
+// Toute erreur oubliée s'affiche au lieu de laisser un bouton qui « ne fait rien ».
+let lastErr = { msg: '', at: 0 };
+function showStray(err) {
+  const msg = (err && (err.message || err.reason?.message)) || String(err || 'Erreur inconnue');
+  if (/ResizeObserver|AbortError|The play\(\) request/.test(msg)) return;
+  if (msg === lastErr.msg && Date.now() - lastErr.at < 5000) return;
+  lastErr = { msg, at: Date.now() };
+  console.error(err);
+  toast(`Ça n'a pas marché : ${msg}`, 'err');
+}
+window.addEventListener('unhandledrejection', (e) => showStray(e.reason));
+window.addEventListener('error', (e) => { if (e.error) showStray(e.error); });
+
 async function act(fn, okMsg) {
   try {
     const r = await fn();
@@ -496,7 +509,7 @@ function matchDetail(m) {
       </div>`
     : `<div class="mplayer empty-player">
         <div><h3>La vidéo de ce match n'est pas encore créée</h3>
-        <p>Fragbox ouvre CS2, rejoue la démo à la première personne et filme ${choosing ? 'les kills que tu coches' : `tes ${m.kills} kills`}. Compte environ ${Math.max(1, Math.round(((choosing ? sel.size : m.kills) * 12 + 40) / 60))} min, sans toucher au PC.</p></div>
+        <p>Fragbox ouvre CS2, rejoue la démo à la première personne et filme ${choosing ? 'les kills que tu coches' : `tes ${m.kills} kills`}. Compte environ ${Math.max(1, Math.round(((choosing ? sel.size : m.kills) * 12 + 40) / 60))} min, sans toucher au PC. Pendant le tournage, Fragbox pilote CS2 avec la touche Inser (elle est libérée à la fin).</p></div>
         <div class="actions">
           <button class="btn primary" data-render3d="${esc(m.id)}" ${m.demoPath ? '' : 'disabled'}>Créer mes clips en 3D (sans CS2)</button>
           <button class="btn" data-record="${esc(m.id)}" ${m.demoPath ? '' : 'disabled'}>Filmer dans CS2</button>

@@ -321,3 +321,25 @@ fn jwt_expired(token: &str) -> bool {
     let exp = jwt_claims(token)["exp"].as_i64().unwrap_or(0);
     exp > 0 && exp < chrono::Utc::now().timestamp()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine;
+
+    fn token(claims: serde_json::Value) -> String {
+        let e = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        format!("{}.{}.sig", e.encode(r#"{"alg":"none"}"#), e.encode(claims.to_string()))
+    }
+
+    #[test]
+    fn reads_audience_and_expiry() {
+        let future = chrono::Utc::now().timestamp() + 3600;
+        let t = token(serde_json::json!({ "sub": "76561198000000000", "aud": ["client", "web", "renew", "derive"], "exp": future }));
+        assert_eq!(jwt_audience(&t), vec!["client", "web", "renew", "derive"]);
+        assert!(!jwt_expired(&t));
+        assert!(jwt_expired(&token(serde_json::json!({ "exp": 1000 }))));
+        assert!(!jwt_expired("pas-un-jeton"));
+        assert!(jwt_audience("pas-un-jeton").is_empty());
+    }
+}

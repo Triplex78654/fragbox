@@ -1,5 +1,5 @@
 //! Pipeline CS2 : codes de partage → démo → kills → stats → replay 2D/3D → tournage dans CS2.
-use crate::{ctx, demo, editor, ffmpeg, library, recorder, settings, stats, steam, vpk};
+use crate::{cs2ctl, ctx, demo, editor, ffmpeg, gsi, library, recorder, settings, stats, steam, vpk};
 use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
 use num_bigint::BigUint;
@@ -11,8 +11,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
-use tokio::net::TcpStream;
 
 const TICKRATE: f64 = 64.0;
 const DICT: &str = "ABCDEFGHJKLMNOPQRSTUVWXYZabcdefhijkmnopqrstuvwxyz23456789";
@@ -625,51 +623,87 @@ pub fn build_replay(f: &Path, m: &Value, me: &str) -> Result<Value> {
         "throws": throws, "bomb": bomb, "rounds": rounds }))
 }
 
-// ---------- Rejeu dans CS2 (console réseau) ----------
-
-async fn try_console(port: u16) -> Option<TcpStream> { TcpStream::connect(("127.0.0.1", port)).await.ok() }
-
-async fn connect_console(port: u16) -> Result<TcpStream> {
-    let started = std::time::Instant::now();
-    loop {
-        if let Some(s) = try_console(port).await { return Ok(s); }
-        if started.elapsed() > Duration::from_secs(240) { return Err(anyhow!("CS2 ne s'est pas ouvert à temps. Vérifie que Steam est connecté, puis relance.")); }
-        tokio::time::sleep(Duration::from_secs(2)).await;
-    }
-}
-
-async fn open_demo(m: &Value, root: &Path, why: &str) -> Result<TcpStream> {
-    let id = ctx::s(m, "id");
-    let dest = root.join("game/csgo/fragbox");
-    std::fs::create_dir_all(&dest)?;
-    std::fs::copy(ctx::s(m, "demoPath"), dest.join(format!("{id}.dem")))?;
-    let port = 2121u16;
-    if let Some(mut s) = try_console(port).await {
-        ctx::log("CS2 est déjà ouvert : chargement de la démo…");
-        s.write_all(format!("playdemo fragbox/{id}\n").as_bytes()).await?;
-        return Ok(s);
-    }
-    if recorder::cs2_running() { return Err(anyhow!("Ferme CS2, puis relance : Fragbox doit ouvrir le jeu lui-même pour le piloter.")); }
-    let steam = find_steam_exe()?;
-    ctx::log(format!("Ouverture de CS2 via Steam{}…", if why.is_empty() { String::new() } else { format!(" ({why})") }));
-    let mut c = std::process::Command::new(steam);
-    c.args(["-applaunch", "730", "-netconport", &port.to_string(), "-novid", "-console", "+playdemo", &format!("fragbox/{id}")]);
-    c.spawn()?;
-    let s = connect_console(port).await?;
-    ctx::log("CS2 est ouvert. Chargement de la démo…");
-    Ok(s)
-}
+// ---------- Rejeu dans CS2 (fichier d'ordres + touche, voir cs2ctl) ----------
 
 fn account_id(steam64: &str) -> String { steam64.parse::<u64>().map(|v| (v - 76561197960265728u64).to_string()).unwrap_or_default() }
+
+/// Dernières lignes du journal de CS2 (lancé avec -condebug) qui parlent de démo, pour expliquer un échec.
+fn console_demo_error(csgo: &Path, from: u64) -> Option<String> {
+    let t = std::fs::read(csgo.join("console.log")).ok()?;
+    let t = String::from_utf8_lossy(&t[(from as usize).min(t.len())..]).to_string();
+    t.lines().rev().find(|l| { let l = l.to_lowercase(); l.contains("demo") && (l.contains("fail") || l.contains("error") || l.contains("couldn't") || l.contains("unable") || l.contains("version")) })
+        .map(|l| l.trim().to_string())
+}
+
+/// Copie la démo dans CS2, ouvre le jeu dessus et attend qu'elle soit chargée.
+async fn open_demo(m: &Value, root: &Path, why: &str) -> Result<cs2ctl::Ctl> {
+    let id = ctx::s(m, "id");
+    let csgo = root.join("game/csgo");
+    let dest = csgo.join("fragbox");
+    std::fs::create_dir_all(&dest)?;
+    let target = dest.join(format!("{id}.dem"));
+    let src = ctx::s(m, "demoPath");
+    let same = std::fs::metadata(&target).ok().zip(std::fs::metadata(&src).ok()).map(|(a, b)| a.len() == b.len()).unwrap_or(false);
+    if !same { std::fs::copy(&src, &target)?; }
+    let ctl = cs2ctl::Ctl::new(&csgo)?;
+    ctl.write_boot(&format!("fragbox/{id}"))?;
+    let log_start = std::fs::metadata(csgo.join("console.log")).map(|x| x.len()).unwrap_or(0);
+    let launched = std::time::Instant::now();
+    if recorder::cs2_running() {
+        ctx::log("CS2 est déjà ouvert : chargement de la démo…");
+        ctl.send(&["exec fragbox_boot"]).await.ok();
+    } else {
+        let steam = find_steam_exe()?;
+        ctx::log(format!("Ouverture de CS2 via Steam{}…", if why.is_empty() { String::new() } else { format!(" ({why})") }));
+        std::process::Command::new(steam).args(["-applaunch", "730", "-novid", "-condebug", "+exec", cs2ctl::BOOT_CFG]).spawn()?;
+    }
+    // On attend que CS2 envoie l'état de la démo (carte chargée) ; sans nouvelles, on continue après un délai raisonnable.
+    let mut window_since: Option<std::time::Instant> = None;
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        if let Some(st) = gsi::last_state(Duration::from_secs(3)) {
+            if !ctx::s(&st["map"], "name").is_empty() { break; }
+        }
+        if cs2ctl::window_open() { window_since.get_or_insert_with(std::time::Instant::now); }
+        if let Some(e) = console_demo_error(&csgo, log_start) { return Err(anyhow!("CS2 n'a pas pu lire la démo : {e}")); }
+        if window_since.map(|w| w.elapsed() > Duration::from_secs(75)).unwrap_or(false) {
+            ctx::log("CS2 ne confirme pas le chargement de la démo : on continue quand même.");
+            break;
+        }
+        if launched.elapsed() > Duration::from_secs(240) { return Err(anyhow!("CS2 ne s'est pas ouvert à temps. Vérifie que Steam est connecté, puis relance.")); }
+    }
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    cs2ctl::focus();
+    ctx::log("Démo chargée dans CS2.");
+    Ok(ctl)
+}
+
+/// Fait suivre ton joueur à la caméra, et vérifie avec l'état envoyé par CS2 quand c'est possible.
+async fn follow_me(ctl: &cs2ctl::Ctl, me64: &str, name: &str) {
+    let acc = account_id(me64);
+    for attempt in 0..3 {
+        let mut cmds = vec![format!("spec_player_by_accountid {acc}")];
+        if attempt > 0 && !name.is_empty() { cmds.push(format!("spec_player \"{}\"", name.replace('"', ""))); }
+        cmds.push("spec_mode 4".into());
+        let refs: Vec<&str> = cmds.iter().map(|s| s.as_str()).collect();
+        ctl.send(&refs).await.ok();
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        match gsi::last_state(Duration::from_secs(2)) {
+            Some(st) if ctx::s(&st["player"], "steamid") == me64 => return,
+            Some(_) => continue,
+            None => return, // pas d'état pendant les démos sur ce PC : on fait confiance à la commande
+        }
+    }
+    ctx::log("La caméra n'a pas pu confirmer qu'elle te suit : vérifie le clip.");
+}
 
 pub async fn watch_demo(match_id: &str) -> Result<bool> {
     let m = find_match(match_id)?;
     if !Path::new(&ctx::s(&m, "demoPath")).exists() { return Err(anyhow!("La démo de ce match a été supprimée : impossible de le revoir.")); }
     let root = find_cs2()?;
-    let mut sock = open_demo(&m, &root, "revoir le match").await?;
-    tokio::time::sleep(Duration::from_secs(20)).await;
+    let ctl = open_demo(&m, &root, "revoir le match").await?;
     let me = settings::get_str(&["steam", "steamId64"]);
-    if !me.is_empty() { sock.write_all(format!("spec_player_by_accountid {}\nspec_mode 4\n", account_id(&me)).as_bytes()).await.ok(); }
+    if !me.is_empty() { follow_me(&ctl, &me, &ctx::s(&m, "playerName")).await; }
     Ok(true)
 }
 
@@ -680,28 +714,30 @@ pub async fn record_kills(match_id: &str, ticks: Vec<i64>, combine: bool) -> Res
     let s = settings::load();
     let segs = segments_for(&m, &ticks, ctx::n(&s, "bufferSeconds").max(10.0));
     if segs.is_empty() { return Err(anyhow!("Choisis au moins un kill.")); }
+    if cs2_exclusive_fullscreen() {
+        return Err(anyhow!("CS2 est en « Plein écran » : Windows ne peut pas le filmer. Dans CS2 → Paramètres → Vidéo, choisis « Plein écran fenêtré », puis relance."));
+    }
     let root = find_cs2()?;
-    let mut sock = open_demo(&m, &root, &format!("{} passage{} à filmer", segs.len(), if segs.len() > 1 { "s" } else { "" })).await?;
-    tokio::time::sleep(Duration::from_secs(25)).await;
+    gsi::FILMING.store(true, std::sync::atomic::Ordering::Relaxed);
+    struct Reset;
+    impl Drop for Reset { fn drop(&mut self) { gsi::FILMING.store(false, std::sync::atomic::Ordering::Relaxed); } }
+    let _reset = Reset;
+    let ctl = open_demo(&m, &root, &format!("{} passage{} à filmer", segs.len(), if segs.len() > 1 { "s" } else { "" })).await?;
     recorder::start().await;
-    async fn send(sock: &mut TcpStream, c: &str) { let _ = sock.write_all(format!("{c}\n").as_bytes()).await; }
-    send(&mut sock, "cl_draw_only_deathnotices 1").await;
-    send(&mut sock, "demo_timescale 1").await;
-    let me = account_id(&ctx::s(&s["steam"], "steamId64"));
+    ctl.send(&["cl_draw_only_deathnotices 1", "demo_timescale 1"]).await?;
+    let me64 = ctx::s(&s["steam"], "steamId64");
     let name = { let n = ctx::s(&m, "playerName"); if n.is_empty() { ctx::s(&s["steam"], "playerName") } else { n } };
     let mut files: Vec<String> = Vec::new();
+    let mut failure: Option<String> = None;
     for (i, h) in segs.iter().enumerate() {
         ctx::log(format!("Passage {} sur {} : manche {}, {}…", i + 1, segs.len(), ctx::n(h, "round"), ctx::s(h, "tag")));
-        send(&mut sock, "demo_pause").await;
-        send(&mut sock, &format!("demo_gototick {}", ctx::n(h, "startTick") as i64)).await;
+        if let Err(e) = ctl.send(&["demo_pause", &format!("demo_gototick {}", ctx::n(h, "startTick") as i64)]).await { failure = Some(e.to_string()); break; }
         tokio::time::sleep(Duration::from_secs(3)).await;
-        send(&mut sock, &format!("spec_player_by_accountid {me}")).await;
-        if !name.is_empty() { send(&mut sock, &format!("spec_player \"{}\"", name.replace('"', ""))).await; }
-        send(&mut sock, "spec_mode 4").await;
-        send(&mut sock, "demo_resume").await;
+        follow_me(&ctl, &me64, &name).await;
+        ctl.send(&["demo_resume"]).await.ok();
         let secs = ctx::n(h, "seconds");
         tokio::time::sleep(Duration::from_millis((secs * 1000.0) as u64 + 800)).await;
-        send(&mut sock, "demo_pause").await;
+        ctl.send(&["demo_pause"]).await.ok();
         tokio::time::sleep(Duration::from_millis(1500)).await;
         let kills = h["kills"].as_array().cloned().unwrap_or_default();
         let meta = json!({ "game": "Counter-Strike 2", "title": format!("{} en manche {}", ctx::s(h, "tag"), ctx::n(h, "round")), "map": ctx::s(&m, "map"),
@@ -717,8 +753,9 @@ pub async fn record_kills(match_id: &str, ticks: Vec<i64>, combine: bool) -> Res
             Err(e) => ctx::log(format!("Clip raté : {e}")),
         }
     }
-    send(&mut sock, "cl_draw_only_deathnotices 0").await;
-    send(&mut sock, "disconnect").await;
+    ctl.send(&["disconnect"]).await.ok();
+    ctl.cleanup().await;
+    if let Some(e) = failure { if files.is_empty() { return Err(anyhow!(e)); } ctx::log(format!("Arrêt avant la fin : {e}")); }
     let mut movie: Option<String> = None;
     if combine && files.len() > 1 {
         ctx::log("Montage de la vidéo du match…");
@@ -752,4 +789,31 @@ pub fn cs2_exclusive_fullscreen() -> bool {
     if steam.is_empty() || sid == 0 { return false; }
     let f = PathBuf::from(steam).join("userdata").join((sid - 76561197960265728).to_string()).join("730/local/cfg/cs2_video.txt");
     std::fs::read_to_string(f).map(|t| t.lines().any(|l| { let l = l.trim(); l.starts_with("\"setting.fullscreen\"") && l.ends_with("\"1\"") })).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_share_code() {
+        let (id, outcome, token) = decode_share_code("CSGO-GADqf-jjyJ8-cSP2r-smZRo-TO2xK");
+        assert_eq!(id, "3230642215713767580");
+        assert_eq!(outcome, "3230647599455273103");
+        assert_eq!(token, 55788);
+    }
+
+    #[test]
+    fn pretty_map_names() {
+        assert_eq!(map_name("de_dust2"), "Dust II");
+        assert_eq!(map_name("de_nuke"), "Nuke");
+        assert_eq!(map_name("cs_office"), "Office");
+        assert_eq!(map_name(""), "Inconnue");
+    }
+
+    #[test]
+    fn account_id_from_steam64() {
+        assert_eq!(account_id("76561199210978942"), "1250713214");
+        assert_eq!(account_id("abc"), "");
+    }
 }

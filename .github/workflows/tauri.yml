@@ -7,7 +7,34 @@ on:
   workflow_dispatch:
 
 jobs:
+  tests:
+    name: Tests automatiques (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: FFmpeg et une vraie démo CS2 pour les tests
+        shell: bash
+        run: |
+          mkdir -p ff && cd ff && npm init -y >/dev/null && npm i ffmpeg-static@5.2.0 >/dev/null && cd ..
+          echo "FRAGBOX_FFMPEG=$PWD/ff/node_modules/ffmpeg-static/ffmpeg.exe" >> "$GITHUB_ENV"
+          curl -sSfL -o test_demo.dem https://github.com/LaihoE/demoparser/raw/2e83bd2b0308d7e04e45067b476441b2026ad3c4/src/parser/test_demo.dem \
+            && echo "FRAGBOX_TEST_DEMO=$PWD/test_demo.dem" >> "$GITHUB_ENV" || echo "Démo de test indisponible : analyse non testée"
+      - name: Tests du moteur
+        run: cargo test -p fragbox-core --release
+      - name: Capture d'écran Windows (indicatif)
+        continue-on-error: true
+        run: cargo test -p fragbox-core --release --test integration -- --ignored
+      - name: Interface sans erreur de syntaxe
+        shell: bash
+        run: for f in ui/app.js ui/voice.js ui/bridge.js; do node --check "$f"; done
+
   windows:
+    needs: tests
     runs-on: windows-latest
     permissions:
       contents: write

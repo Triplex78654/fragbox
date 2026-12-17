@@ -9,7 +9,13 @@ use std::path::Path;
 
 const TRADE_WINDOW: f64 = 5.0 * 64.0;
 /// Version des stats : les matchs calculés avec une version plus ancienne sont recalculés au démarrage.
-pub const STATS_VERSION: i64 = 2;
+pub const STATS_VERSION: i64 = 3;
+
+/// Étalonnage de la note d'impact sur celle de Leetify : à partir de matchs notés des deux côtés, la meilleure
+/// correspondance compte les gains (kills, dégâts, flashs, échanges) à 0,56 et les morts à 0,35.
+/// Sans ça, une mauvaise partie donnait −11 chez Fragbox contre −1 chez Leetify (écart moyen 3,9 → 2,2 points).
+const CAL_GAIN: f64 = 0.56;
+const CAL_LOSS: f64 = 0.35;
 
 /// Chance de victoire des anti-terroristes selon les joueurs en vie et la bombe.
 fn win_ct(ct: usize, t: usize, planted: bool) -> f64 {
@@ -27,6 +33,8 @@ struct P {
     flashes: i64, smokes: i64, he: i64, fire: i64, enemies_flashed: i64, flash_assists: i64, he_dmg: f64, fire_dmg: f64,
     shots: i64, hits: i64, head: i64, round_impact: Vec<f64>,
     side_impact: [f64; 2], side_rounds: [i64; 2],
+    parts: [f64; 5], // gains kill, dégâts, flash, échange ; pertes mort (points de %)
+    seen_gain: f64, seen_loss: f64,
 }
 
 /// Type d'achat d'une équipe selon la valeur de son équipement (repères de Leetify).
@@ -132,6 +140,7 @@ pub fn compute(path: &Path) -> Result<Option<Value>> {
                     prob.push((secs(tick(e)), after));
                     ps.get_mut(&u).unwrap().d += 1;
                     *impact.entry(u.clone()).or_default() -= delta;
+                    ps.get_mut(&u).unwrap().parts[4] += delta * 100.0;
                     let killer_ok = ps.contains_key(&a) && a != u && team_at.get(&a) == Some(&ot);
                     let t = tick(e) as f64;
                     let is_trade = killer_ok && deaths.iter().any(|x| x.1 == u && team_at.get(&x.2) == Some(&ot) && t - x.0 as f64 <= TRADE_WINDOW);
@@ -174,9 +183,9 @@ pub fn compute(path: &Path) -> Result<Option<Value>> {
                     for (kind, wgt) in parts {
                         let share = delta * wgt / total;
                         match kind {
-                            "kill" | "trade" => *impact.entry(a.clone()).or_default() += share,
-                            "flash" => *impact.entry(assister.clone()).or_default() += share,
-                            _ => { let sum: f64 = dm.iter().map(|x| x.1).sum::<f64>().max(1.0); for (id, v) in &dm { *impact.entry(id.clone()).or_default() += share * v / sum; } }
+                            "kill" | "trade" => { *impact.entry(a.clone()).or_default() += share; ps.get_mut(&a).unwrap().parts[if kind == "kill" { 0 } else { 3 }] += share * 100.0; }
+                            "flash" => { *impact.entry(assister.clone()).or_default() += share; ps.get_mut(&assister).unwrap().parts[2] += share * 100.0; }
+                            _ => { let sum: f64 = dm.iter().map(|x| x.1).sum::<f64>().max(1.0); for (id, v) in &dm { *impact.entry(id.clone()).or_default() += share * v / sum; if let Some(q) = ps.get_mut(id) { q.parts[1] += share * v / sum * 100.0; } } }
                         }
                     }
                     deaths.push((tick(e), a.clone(), u.clone(), false));
@@ -200,7 +209,9 @@ pub fn compute(path: &Path) -> Result<Option<Value>> {
             let v = impact.get(id).copied().unwrap_or(0.0) * 100.0;
             p.impact += v; p.round_impact.push((v * 10.0).round() / 10.0);
             let side = if team_at[id] == 3 { 1 } else { 0 };
-            p.side_impact[side] += v; p.side_rounds[side] += 1;
+            let (g, l) = (p.parts[..4].iter().sum::<f64>(), p.parts[4]);
+            p.side_impact[side] += CAL_GAIN * (g - p.seen_gain) - CAL_LOSS * (l - p.seen_loss); p.side_rounds[side] += 1;
+            p.seen_gain = g; p.seen_loss = l;
         }
         prob.push((secs(tick(end)), if winner == 3 { 1.0 } else { 0.0 }));
         let rimpact: HashMap<String, f64> = team_at.keys().map(|id| (id.clone(), (impact.get(id).copied().unwrap_or(0.0) * 1000.0).round() / 10.0)).collect();
@@ -218,12 +229,12 @@ pub fn compute(path: &Path) -> Result<Option<Value>> {
         json!({
             "id": p.id, "name": p.name, "team": p.team, "k": p.k, "d": p.d, "a": p.a, "rounds": p.rounds,
             "adr": (p.dmg / r).round(), "hs": if p.k > 0 { (p.hsk as f64 / p.k as f64 * 100.0).round() } else { 0.0 },
-            "kast": (p.kast_rounds as f64 / r * 100.0).round(), "rating": (p.impact / r * 100.0).round() / 100.0,
+            "kast": (p.kast_rounds as f64 / r * 100.0).round(), "rating": ((CAL_GAIN * p.parts[..4].iter().sum::<f64>() - CAL_LOSS * p.parts[4]) / r * 100.0).round() / 100.0, "rawRating": (p.impact / r * 100.0).round() / 100.0,
             "open": { "att": p.open_att, "won": p.open_won }, "trades": { "kills": p.trade_kills, "traded": p.traded },
             "clutch": { "att": p.clutch_att, "won": p.clutch_won }, "multi": { "2": p.multi[0], "3": p.multi[1], "4": p.multi[2], "5": p.multi[3] },
             "util": { "flashes": p.flashes, "smokes": p.smokes, "he": p.he, "fire": p.fire, "enemiesFlashed": p.enemies_flashed, "flashAssists": p.flash_assists, "heDmg": p.he_dmg, "fireDmg": p.fire_dmg },
             "acc": { "shots": p.shots, "hits": p.hits, "pct": if p.shots > 0 { (p.hits as f64 / p.shots as f64 * 1000.0).round() / 10.0 } else { 0.0 }, "head": if p.hits > 0 { (p.head as f64 / p.hits as f64 * 100.0).round() } else { 0.0 } },
-            "roundImpact": p.round_impact,
+            "roundImpact": p.round_impact, "parts": p.parts.iter().map(|x| (x / r * 100.0).round() / 100.0).collect::<Vec<_>>(),
             "ratingT": if p.side_rounds[0] > 0 { (p.side_impact[0] / p.side_rounds[0] as f64 * 100.0).round() / 100.0 } else { 0.0 },
             "ratingCT": if p.side_rounds[1] > 0 { (p.side_impact[1] / p.side_rounds[1] as f64 * 100.0).round() / 100.0 } else { 0.0 },
             "dmg": p.dmg.round()
@@ -232,4 +243,28 @@ pub fn compute(path: &Path) -> Result<Option<Value>> {
     players.sort_by(|x, y| ctx::n(y, "rating").partial_cmp(&ctx::n(x, "rating")).unwrap_or(std::cmp::Ordering::Equal));
     let duels_out: Vec<Value> = duels.into_iter().map(|((a, b), n)| json!([a, b, n])).collect();
     Ok(Some(json!({ "version": STATS_VERSION, "players": players, "rounds": rounds_out, "duels": duels_out })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buy_types_follow_equipment_value() {
+        assert_eq!(buy_type(30000.0, true), "pistol");
+        assert_eq!(buy_type(2500.0, false), "eco");
+        assert_eq!(buy_type(4000.0, false), "semi");
+        assert_eq!(buy_type(12000.0, false), "force");
+        assert_eq!(buy_type(20000.0, false), "full");
+    }
+
+    #[test]
+    fn win_chance_moves_with_players_alive() {
+        assert_eq!(win_ct(0, 3, false), 0.0);
+        assert_eq!(win_ct(2, 0, false), 1.0);
+        assert!((win_ct(5, 5, false) - 0.5).abs() < 0.05);
+        assert!(win_ct(5, 4, false) > win_ct(5, 5, false));
+        assert!(win_ct(4, 5, false) < win_ct(5, 5, false));
+        assert!(win_ct(5, 5, true) < win_ct(5, 5, false));
+    }
 }

@@ -1,5 +1,6 @@
 //! Moteur de Fragbox : enregistrement, montage, démos CS2, statistiques, replay, partage.
 pub mod cs2;
+pub mod cs2ctl;
 pub mod ctx;
 pub mod demo;
 pub mod gsi;

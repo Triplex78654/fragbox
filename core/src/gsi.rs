@@ -47,6 +47,18 @@ struct Streak { round: i64, kills: i64, hs: i64, weapons: Vec<String>, first: Op
 
 static STREAK: once_cell::sync::Lazy<Mutex<Streak>> = once_cell::sync::Lazy::new(|| Mutex::new(Streak::default()));
 
+/// Dernier état reçu de CS2 (aussi pendant la lecture d'une démo) : sert à vérifier que la démo est chargée
+/// et que la caméra suit bien le bon joueur.
+static LAST: once_cell::sync::Lazy<Mutex<Option<(Instant, Value)>>> = once_cell::sync::Lazy::new(|| Mutex::new(None));
+
+/// Vrai pendant que Fragbox filme une démo dans CS2 : pas de clips automatiques en double.
+pub static FILMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// État reçu depuis moins de `max_age`.
+pub fn last_state(max_age: Duration) -> Option<Value> {
+    LAST.lock().unwrap().as_ref().filter(|(t, _)| t.elapsed() <= max_age).map(|(_, v)| v.clone())
+}
+
 fn pretty_weapon(w: &str) -> String {
     let k = w.trim_start_matches("weapon_");
     match k {
@@ -63,6 +75,8 @@ fn pretty_weapon(w: &str) -> String {
 }
 
 fn on_state(v: &Value) {
+    *LAST.lock().unwrap() = Some((Instant::now(), v.clone()));
+    if FILMING.load(std::sync::atomic::Ordering::Relaxed) { return; }
     let me = ctx::s(&v["provider"], "steamid");
     if me.is_empty() || ctx::s(&v["player"], "steamid") != me { return; } // en spectateur : ce n'est pas toi
     let round = v["map"]["round"].as_i64().unwrap_or(-1);
@@ -136,4 +150,24 @@ pub fn start() {
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weapon_names() {
+        assert_eq!(pretty_weapon("weapon_ak47"), "AK-47");
+        assert_eq!(pretty_weapon("weapon_knife_karambit"), "Couteau");
+        assert_eq!(pretty_weapon("weapon_m4a1_silencer"), "M4A1-S");
+    }
+
+    #[test]
+    fn spectating_someone_else_is_ignored_but_remembered() {
+        let v = json!({ "provider": { "steamid": "1" }, "player": { "steamid": "2", "state": { "round_kills": 3 } }, "map": { "name": "de_nuke", "round": 4 } });
+        on_state(&v);
+        assert_eq!(ctx::s(&last_state(Duration::from_secs(5)).unwrap()["map"], "name"), "de_nuke");
+        assert_eq!(STREAK.lock().unwrap().kills, 0);
+    }
 }

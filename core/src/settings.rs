@@ -105,3 +105,17 @@ pub fn get_str(path: &[&str]) -> String {
     }
     v.as_str().map(|x| x.to_string()).unwrap_or_else(|| if v.is_number() { v.to_string() } else { String::new() })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_keeps_nested_values() {
+        let base = serde_json::json!({ "steam": { "apiKey": "a", "steamId64": "1" }, "fps": 60 });
+        let m = merge(&base, &serde_json::json!({ "steam": { "steamId64": "2" }, "fps": 120 }));
+        assert_eq!(m["steam"]["apiKey"], "a");
+        assert_eq!(m["steam"]["steamId64"], "2");
+        assert_eq!(m["fps"], 120);
+    }
+}

@@ -9,6 +9,8 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 pub fn path() -> PathBuf {
+    // Pour les tests automatiques : FFmpeg indiqué à la main.
+    if let Ok(p) = std::env::var("FRAGBOX_FFMPEG") { if !p.is_empty() { return PathBuf::from(p); } }
     let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
     for dir in [ctx::exe_dir(), ctx::exe_dir().join("binaries")] {
         let p = dir.join(name);

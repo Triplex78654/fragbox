@@ -54,6 +54,17 @@ fn player(p: &Value) -> Value {
     })
 }
 
+/// Vrai si `m` (match déjà connu, venu de Steam) est le même match que la ligne Leetify `id` :
+/// même carte et fin à moins de deux minutes d'écart.
+fn is_twin(m: &Value, id: &str, finished_at: &str, map_code: &str) -> bool {
+    if ctx::s(m, "id") == id || ctx::s(m, "id").starts_with("lt-") { return false; }
+    let Ok(when) = chrono::DateTime::parse_from_rfc3339(finished_at) else { return false };
+    let same_time = chrono::DateTime::parse_from_rfc3339(&ctx::s(m, "playedAt")).map(|d| (d.timestamp() - when.timestamp()).abs() <= 120).unwrap_or(false);
+    let c = ctx::s(m, "mapCode");
+    let same_map = (!c.is_empty() && c == map_code) || ctx::s(m, "map") == cs2::map_name(map_code);
+    same_time && same_map
+}
+
 /// Récupère les 100 derniers matchs connus de Leetify et les ajoute (ou complète) dans ta liste.
 pub async fn sync() -> Result<usize> {
     let key = settings::get_str(&["leetifyKey"]);
@@ -76,11 +87,8 @@ pub async fn sync() -> Result<usize> {
         }
         let leetify = json!({ "id": ctx::s(lm, "id"), "source": source, "rating": mine["rating"], "url": format!("https://leetify.com/app/match-details/{}", ctx::s(lm, "id")) });
         // Même match déjà présent sous un autre identifiant (récupéré depuis Steam) : même carte, même heure de fin.
-        let when = chrono::DateTime::parse_from_rfc3339(&ctx::s(lm, "finished_at")).map(|d| d.timestamp()).unwrap_or(0);
-        let same_time = |m: &Value| chrono::DateTime::parse_from_rfc3339(&ctx::s(m, "playedAt")).map(|d| (d.timestamp() - when).abs() <= 120).unwrap_or(false);
-        let same_map = |m: &Value| { let c = ctx::s(m, "mapCode"); (!c.is_empty() && c == ctx::s(lm, "map_name")) || ctx::s(m, "map") == cs2::map_name(&ctx::s(lm, "map_name")) };
-        let twin = existing.iter().find(|m| ctx::s(m, "id") != id && !ctx::s(m, "id").starts_with("lt-") && same_time(m) && same_map(m));
-        if let Some(t) = twin { if id.starts_with("lt-") { cs2::delete_match_file(&id); } }
+        let twin = existing.iter().find(|m| is_twin(m, &id, &ctx::s(lm, "finished_at"), &ctx::s(lm, "map_name")));
+        if twin.is_some() { if id.starts_with("lt-") { cs2::delete_match_file(&id); } }
         if let Some(cur) = twin.or_else(|| existing.iter().find(|m| ctx::s(m, "id") == id)) {
             let mut m = cur.clone();
             m["leetify"] = leetify;
@@ -108,4 +116,32 @@ pub async fn sync() -> Result<usize> {
     }
     if n > 0 { ctx::log(format!("Leetify : {n} match(s) ajouté(s) ou complété(s).")); }
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn player_converts_leetify_row() {
+        let p = player(&json!({ "steam64_id": "7656", "name": "Louis", "initial_team_number": 3, "total_kills": 20, "total_hs_kills": 10,
+            "total_deaths": 15, "total_assists": 4, "dpr": 87.6, "leetify_rating": 0.0312, "ct_leetify_rating": -0.01, "mvps": 3, "rounds_count": 24 }));
+        assert_eq!(p["k"], 20);
+        assert_eq!(p["hs"], 50.0);
+        assert_eq!(p["adr"], 88.0);
+        assert_eq!(p["rating"], 3.12);
+        assert_eq!(p["ratingCT"], -1.0);
+        assert!(p["ratingT"].is_null());
+    }
+
+    #[test]
+    fn twin_needs_same_map_and_close_time() {
+        let steam = json!({ "id": "3860131425982349814", "mapCode": "de_nuke", "map": "Nuke", "playedAt": "2026-12-16T20:00:00Z" });
+        assert!(is_twin(&steam, "lt-abc", "2026-12-16T20:01:30Z", "de_nuke"));
+        assert!(!is_twin(&steam, "lt-abc", "2026-12-16T20:05:00Z", "de_nuke"));
+        assert!(!is_twin(&steam, "lt-abc", "2026-12-16T20:00:30Z", "de_mirage"));
+        assert!(!is_twin(&steam, "3860131425982349814", "2026-12-16T20:00:00Z", "de_nuke"));
+        let other_lt = json!({ "id": "lt-zzz", "mapCode": "de_nuke", "playedAt": "2026-12-16T20:00:00Z" });
+        assert!(!is_twin(&other_lt, "lt-abc", "2026-12-16T20:00:00Z", "de_nuke"));
+    }
 }
