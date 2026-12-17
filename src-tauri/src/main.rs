@@ -139,6 +139,8 @@ async fn dispatch(app: &AppHandle, ch: &str, a: &[Value]) -> anyhow::Result<Valu
         "cs2:watch" => json!(cs2::watch_demo(&arg_s(a, 0)).await?),
         "cs2:replay" => cs2::replay_data(&arg_s(a, 0)).await?,
         "cs2:qrStart" => steam::qr_start().await?,
+        "accounts:status" => steam::accounts_status().await,
+        "accounts:steamLogout" => steam::steam_logout(),
         "cs2:qrCancel" => { steam::qr_cancel(); json!(true) }
         "cs2:ranks" => cs2::load_ranks(),
         "cs2:refreshRanks" => steam::refresh_ranks().await?,

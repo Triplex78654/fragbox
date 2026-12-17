@@ -1543,7 +1543,7 @@ async function qrBox() {
     if (s.status === 'error') el.textContent = `Connexion impossible : ${s.error}`;
     if (s.status === 'done') {
       el.textContent = `Compte ${s.account} connecté. Fragbox récupère tes matchs…`;
-      state.settings = await api.call('settings:get');
+      state.settings = await api.call('settings:get'); state.accounts = null;
       setTimeout(() => { if (d.open) d.close(); render(); }, 1500);
     }
   });
@@ -1630,7 +1630,33 @@ async function viewSettings() {
   const opt = (v, label, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? 'selected' : ''}>${esc(label)}</option>`;
   const encName = { auto: 'Automatique', h264_nvenc: 'NVIDIA (NVENC)', h264_amf: 'AMD (AMF)', h264_qsv: 'Intel (Quick Sync)', libx264: 'Processeur (x264)' };
 
+  const acc = state.accounts;
+  const stm = acc?.steam;
+  const steamState = !acc ? '<span class="sub">Vérification…</span>'
+    : !stm.connected ? '<span class="acc-state off">Pas connecté</span>'
+    : stm.valid ? `<span class="acc-state on">Connecté : ${esc(stm.user || 'Steam')}${stm.isMain ? ' (compte principal)' : ''}</span>`
+    : '<span class="acc-state warn">Connexion expirée : reconnecte-toi</span>';
+  const linked = (ok) => (ok ? '<span class="acc-state on">Relié</span>' : '<span class="acc-state off">Pas relié</span>');
   main.innerHTML = `<div class="page"><div class="page-head"><h1>Réglages</h1></div>
+  <section class="section" id="accounts"><h2>Comptes</h2>
+    <p>Relie tes comptes à Fragbox. Rien n'est partagé sans que tu le demandes.</p>
+    <div class="acc-grid">
+      <div class="acc"><div class="acc-head"><b>Steam</b>${steamState}</div>
+        <p class="sub">Récupère tous tes matchs CS2, leurs démos et tes rangs Premier et compétitifs. Connexion par QR code avec l'appli Steam : pas de mot de passe.</p>
+        <div class="actions"><button class="btn ${stm?.connected && stm?.valid ? '' : 'primary'}" type="button" data-qr="1">${stm?.connected ? 'Reconnecter' : 'Connecter'}</button>${stm?.connected ? '<button class="btn" type="button" id="steamOut">Déconnecter</button>' : ''}</div></div>
+      <div class="acc"><div class="acc-head"><b>Discord</b>${linked(!!s.discordWebhook)}</div>
+        <p class="sub">Envoie tes clips dans un salon de ton serveur en un clic.</p>
+        <div class="actions"><button class="btn" type="button" data-scroll="share">Configurer</button></div></div>
+      <div class="acc"><div class="acc-head"><b>Google Drive</b>${linked(!!s.driveDir)}</div>
+        <p class="sub">Copie tes clips dans ton Drive pour les retrouver partout.</p>
+        <div class="actions"><button class="btn" type="button" data-scroll="share">Configurer</button></div></div>
+      <div class="acc"><div class="acc-head"><b>Cloudflare R2</b>${linked(!!(s.r2 && s.r2.bucket))}</div>
+        <p class="sub">Un lien public pour partager un clip à n'importe qui.</p>
+        <div class="actions"><button class="btn" type="button" data-scroll="share">Configurer</button></div></div>
+    </div>
+    ${acc ? `<div class="launchers"><span class="sub">Lanceurs sur ce PC :</span>${acc.launchers.map((l) => `<span class="pill-l ${l.installed ? 'on' : ''}">${esc(l.name)}${l.installed ? ' ✓' : ''}</span>`).join('')}</div>
+    <p class="sub">Les jeux de tous ces lanceurs sont enregistrés et clippés de la même façon. Steam est le seul à donner accès à l'historique des matchs ; FACEIT et les autres réseaux arriveront ensuite.</p>` : ''}
+  </section>
   <form class="form" id="form">
     <section class="section"><h2>Enregistrement</h2>
       <p>Fragbox garde en permanence les dernières secondes de ton écran. Rien n'est écrit sur ton disque tant que tu ne clippes pas.</p>
@@ -1671,7 +1697,7 @@ async function viewSettings() {
       <label class="check"><input type="checkbox" id="keepDemos" ${s.keepDemos ? 'checked' : ''}> Garder les démos après le tournage (environ 100 Mo par match)</label>
       <button class="btn small" type="button" data-go="matches" style="align-self:flex-start">Relier le compte Steam</button>
     </section>
-    <section class="section"><h2>Partage</h2>
+    <section class="section" id="share"><h2>Partage</h2>
       <div class="fields">
         <label class="field">Webhook Discord<input type="password" id="discordWebhook" value="${esc(s.discordWebhook)}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off"><small>Paramètres du salon, Intégrations, Webhooks. Les clips de plus de 10 Mo sont réduits automatiquement.</small></label>
         <div class="field">Dossier Google Drive<input type="text" value="${esc(s.driveDir || 'Aucun')}" readonly><button class="btn small" type="button" data-pick="driveDir" style="align-self:flex-start">Choisir</button><small>Le dossier de Google Drive pour ordinateur (15 Go gratuits).</small></div>
@@ -1693,6 +1719,15 @@ async function viewSettings() {
   </form></div>`;
 
   bindCommon();
+  $$('#accounts [data-qr]').forEach((b) => b.onclick = async () => { await qrBox(); });
+  $$('[data-scroll]').forEach((b) => b.onclick = () => document.getElementById(b.dataset.scroll)?.scrollIntoView({ behavior: 'smooth' }));
+  const out = $('#steamOut'); if (out) out.onclick = async () => {
+    if (!(await confirmBox('Déconnecter Steam ?', 'Fragbox ne pourra plus récupérer tes matchs ni tes rangs tant que tu ne te reconnectes pas.', 'Déconnecter'))) return;
+    await api.call('accounts:steamLogout'); state.settings = await api.call('settings:get'); state.accounts = null; viewSettings();
+  };
+  if (!state.accounts || Date.now() - (state.accountsAt || 0) > 60000) {
+    api.call('accounts:status').then((a) => { state.accounts = a; state.accountsAt = Date.now(); if (state.view === 'settings' && !document.activeElement?.matches('input, select')) { const y = main.scrollTop; viewSettings(); main.scrollTop = y; } }).catch(() => {});
+  }
   const hk = $('#hotkey');
   hk.onkeydown = (e) => {
     e.preventDefault();

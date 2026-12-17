@@ -120,7 +120,10 @@ async fn access_token() -> Result<(String, String)> {
     if refresh.is_empty() { return Err(anyhow!("Connecte d'abord un compte Steam (Matchs CS2 → Récupération des matchs).")); }
     let sid = steamid_from_jwt(&refresh);
     let r: Value = reqwest::Client::new().post(format!("{API}/GenerateAccessTokenForApp/v1"))
-        .form(&[("refresh_token", refresh.as_str()), ("steamid", sid.as_str()), ("renewal_type", "0")]).send().await?.json().await?;
+        .form(&[("refresh_token", refresh.as_str()), ("steamid", sid.as_str()), ("renewal_type", "1")]).send().await?.json().await?;
+    // Steam renouvelle la connexion quand elle approche de sa fin : on garde la nouvelle pour ne pas avoir à rescanner.
+    let renewed = ctx::s(&r["response"], "refresh_token");
+    if !renewed.is_empty() && renewed != refresh { settings::save(json!({ "steam": { "botRefreshToken": renewed } })); }
     let token = ctx::s(&r["response"], "access_token");
     if token.is_empty() { return Err(anyhow!("La connexion Steam a expiré : reconnecte ton compte avec le QR code.")); }
     Ok((ctx::s(&st, "botUser"), token))
@@ -245,4 +248,29 @@ pub async fn refresh_ranks() -> Result<Value> {
         }
     }
     Ok(cs2::load_ranks())
+}
+
+/// État des comptes et lanceurs, pour la page Réglages → Comptes.
+pub async fn accounts_status() -> Value {
+    let st = settings::load()["steam"].clone();
+    let connected = !ctx::s(&st, "botRefreshToken").is_empty();
+    let (valid, error) = if connected { match access_token().await { Ok(_) => (true, String::new()), Err(e) => (false, e.to_string()) } } else { (false, String::new()) };
+    let launchers: Vec<Value> = [
+        ("Steam", vec![r"C:\Program Files (x86)\Steam\steam.exe", r"C:\Program Files\Steam\steam.exe"]),
+        ("Epic Games", vec![r"C:\Program Files (x86)\Epic Games\Launcher", r"C:\Program Files\Epic Games\Launcher"]),
+        ("Riot Games", vec![r"C:\Riot Games\Riot Client"]),
+        ("Battle.net", vec![r"C:\Program Files (x86)\Battle.net", r"C:\Program Files\Battle.net"]),
+        ("EA app", vec![r"C:\Program Files\Electronic Arts\EA Desktop"]),
+        ("Ubisoft Connect", vec![r"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher"]),
+        ("GOG Galaxy", vec![r"C:\Program Files (x86)\GOG Galaxy"]),
+    ].iter().map(|(n, ps)| json!({ "name": n, "installed": ps.iter().any(|p| std::path::Path::new(p).exists()) })).collect();
+    json!({
+        "steam": { "connected": connected, "valid": valid, "error": error, "user": ctx::s(&st, "botUser"), "isMain": st["botIsMain"].as_bool().unwrap_or(false), "steamId": ctx::s(&st, "steamId64"), "name": ctx::s(&st, "playerName") },
+        "launchers": launchers
+    })
+}
+
+pub fn steam_logout() -> Value {
+    settings::save(json!({ "steam": { "botRefreshToken": "", "botUser": "", "botIsMain": false } }));
+    json!(true)
 }

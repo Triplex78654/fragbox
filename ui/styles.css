@@ -517,3 +517,16 @@ button.record:hover { background: #22262E; }
 .mrow-link .kda .r { font-size: inherit; }
 .duels thead th { text-align: center; }
 .mrow .mrow-tags { width: 210px; min-width: 210px; justify-content: flex-end; }
+
+/* ---------- Réglages : comptes ---------- */
+.acc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.acc { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+.acc-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.acc-head b { font-family: var(--display); font-size: 18px; }
+.acc .actions { margin-top: auto; }
+.acc-state { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 4px; background: var(--line); color: var(--muted); }
+.acc-state.on { background: rgba(63, 178, 127, .15); color: #3FD68F; }
+.acc-state.warn { background: rgba(240, 168, 103, .15); color: #F0A867; }
+.launchers { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pill-l { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line-2); font-size: 12px; color: var(--faint); }
+.pill-l.on { color: var(--text); border-color: var(--ok); }
