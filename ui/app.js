@@ -715,6 +715,44 @@ function killIcons(k) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const blobToB64 = (blob) => new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result).split(',')[1] || ''); f.onerror = rej; f.readAsDataURL(blob); });
 
+// Fil des kills façon CS2, dessiné dans la vidéo des clips 3D (en haut à droite).
+const iconImgs = new Map();
+function iconImg(path) {
+  if (!path) return null;
+  if (!iconImgs.has(path)) { const im = new Image(); im.src = fileUrl(path); iconImgs.set(path, im); }
+  const im = iconImgs.get(path); return im.complete && im.naturalWidth ? im : null;
+}
+function drawKillFeed(g, d, t, ri) {
+  const r = d.rounds[ri]; if (!r) return;
+  const recent = (d.kills || []).filter((k) => k.t >= r.start && k.t <= t && t - k.t < d.tickrate * 6).slice(-5);
+  const nm = (i) => (i >= 0 ? d.players[i]?.name || '?' : 'Monde');
+  const col = (i) => TEAM_COLOR[(sampleAt(d, Math.max(d.first, t - 64))[i] || {}).team] || '#ddd';
+  g.save(); g.font = '600 26px "Barlow", system-ui, sans-serif'; g.textBaseline = 'middle';
+  let y = 40;
+  for (const k of recent) {
+    const parts = [];
+    parts.push({ text: nm(k.a), color: col(k.a) });
+    const wr = String(k.wr || k.weaponRaw || '').replace(/^weapon_/, '');
+    const wim = iconImg(ICONS?.weapons?.[wr] || (wr.startsWith('knife') ? ICONS?.weapons?.knife : null));
+    parts.push(wim ? { img: wim, h: 30 } : { text: k.w || wr, color: '#fff' });
+    for (const [flag, key] of [[k.ns || k.noscope, 'noscope'], [k.smoke, 'smoke_kill'], [k.wall || k.wallbang, 'penetrate'], [k.hs || k.headshot, 'icon_headshot']]) {
+      if (!flag) continue; const im = iconImg(ICONS?.notice?.[key]); if (im) parts.push({ img: im, h: 28 });
+    }
+    parts.push({ text: nm(k.v), color: col(k.v) });
+    const w = parts.reduce((s, p) => s + (p.img ? (p.img.naturalWidth / p.img.naturalHeight) * p.h : g.measureText(p.text).width) + 12, 16);
+    const x = 1920 - 40 - w;
+    g.fillStyle = 'rgba(10,11,14,.72)'; g.fillRect(x, y - 22, w, 44);
+    if ((k.a === d.me || k.v === d.me) && d.me >= 0) { g.strokeStyle = '#E5484D'; g.lineWidth = 3; g.strokeRect(x + 1.5, y - 20.5, w - 3, 41); }
+    let cx = x + 12;
+    for (const p of parts) {
+      if (p.img) { const pw = (p.img.naturalWidth / p.img.naturalHeight) * p.h; g.drawImage(p.img, cx, y - p.h / 2, pw, p.h); cx += pw + 12; }
+      else { g.fillStyle = p.color; g.fillText(p.text, cx, y + 1); cx += g.measureText(p.text).width + 12; }
+    }
+    y += 52;
+  }
+  g.restore();
+}
+
 async function render3DClips(m, ticks) {
   const T = [...ticks].sort((a, b) => a - b);
   if (!T.length) return toast('Choisis au moins un kill.', 'err');
@@ -745,14 +783,20 @@ async function render3DClips(m, ticks) {
       rp.round = ri; rp.speed = 1; rp.tick = Math.max(d.rounds[ri].start, sg.a - 5 * tr); rp.playing = false;
       drawReplay(); await sleep(600); // la caméra se place
       const end = Math.min(d.rounds[ri].end, sg.b + 2.5 * tr);
-      const stream = r.domElement.captureStream(60);
+      // On filme une copie de l'image 3D avec le fil des kills dessiné par-dessus, comme dans le jeu.
+      const comp = Object.assign(document.createElement('canvas'), { width: 1920, height: 1080 });
+      const g = comp.getContext('2d');
+      let drawing = true;
+      const paint = () => { if (!drawing) return; g.drawImage(r.domElement, 0, 0, 1920, 1080); drawKillFeed(g, d, rp.tick, ri); requestAnimationFrame(paint); };
+      requestAnimationFrame(paint);
+      const stream = comp.captureStream(60);
       const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
       const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 16e6 });
       const chunks = []; rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
       const stopped = new Promise((res) => { rec.onstop = res; });
       rec.start(1000); rp.playing = true;
       while (rp.tick < end && rp.round === ri && state.view === 'replay') await sleep(40);
-      rp.playing = false; rec.stop(); await stopped;
+      rp.playing = false; rec.stop(); await stopped; drawing = false;
       if (state.view !== 'replay') break;
       banner.textContent = `Enregistrement du clip ${i + 1}…`;
       const n = sg.ticks.length;
@@ -1051,7 +1095,7 @@ async function open3D() {
       <label class="sr" for="camMode">Vue</label><select id="camMode"><option value="fp">Vue du joueur</option><option value="tp">Vue à l'épaule</option></select></div>
     <div class="loading3d" id="load3d">Chargement de la carte 3D…</div>`;
   const el = $('#view3d');
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); // gardé pour filmer les clips 3D
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
   renderer.setSize(el.clientWidth, el.clientHeight);
   renderer.outputEncoding = THREE.sRGBEncoding;
@@ -1107,7 +1151,10 @@ async function open3D() {
         m.needsUpdate = true;
       }
       const n = (o.material.name || '').toLowerCase();
-      if (/sky|tools|clip|nodraw|trigger|invisible/.test(n)) { o.visible = false; return; }
+      const shader = String(o.material.userData?.vmat?.ShaderName || '').toLowerCase();
+      if (/^tools|toolsclip|playerclip|nodraw|trigger|invisible|skybox|^sky_|_sky$/.test(n) || /effects|sprite|tools|sky/.test(shader)) { o.visible = false; return; }
+      // Les vitres et l'eau sont translucides dans le jeu : sans ça elles bouchent la vue (souvent en rouge ou en bleu).
+      if (/glass|water/.test(shader) || /glass/.test(n)) { for (const m of [].concat(o.material)) { m.transparent = true; m.opacity = 0.18; m.depthWrite = false; } return; }
       if (!/foliage|leaves|grass|decal|overlay/.test(n)) w3.solids.push(o);
     });
     lights.forEach((l) => l.parent && l.parent.remove(l));
