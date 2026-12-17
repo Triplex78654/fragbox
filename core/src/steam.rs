@@ -118,6 +118,12 @@ async fn access_token() -> Result<(String, String)> {
     let st = settings::load()["steam"].clone();
     let refresh = ctx::s(&st, "botRefreshToken");
     if refresh.is_empty() { return Err(anyhow!("Connecte d'abord un compte Steam (Matchs CS2 → Récupération des matchs).")); }
+    // Une connexion par QR code de type « client Steam » se présente directement aux serveurs de Steam :
+    // Steam refuse d'en dériver un jeton d'application (c'est ce qui affichait « connexion expirée » à tort).
+    if jwt_audience(&refresh).iter().any(|a| a == "client") {
+        if jwt_expired(&refresh) { return Err(anyhow!("La connexion Steam a expiré : reconnecte ton compte avec le QR code.")); }
+        return Ok((ctx::s(&st, "botUser"), refresh));
+    }
     let sid = steamid_from_jwt(&refresh);
     let r: Value = reqwest::Client::new().post(format!("{API}/GenerateAccessTokenForApp/v1"))
         .form(&[("refresh_token", refresh.as_str()), ("steamid", sid.as_str()), ("renewal_type", "1")]).send().await?.json().await?;
@@ -273,4 +279,17 @@ pub async fn accounts_status() -> Value {
 pub fn steam_logout() -> Value {
     settings::save(json!({ "steam": { "botRefreshToken": "", "botUser": "", "botIsMain": false } }));
     json!(true)
+}
+
+fn jwt_claims(token: &str) -> Value {
+    use base64::Engine;
+    token.split('.').nth(1).and_then(|p| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(p.trim_end_matches('=')).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+}
+fn jwt_audience(token: &str) -> Vec<String> {
+    jwt_claims(token)["aud"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+fn jwt_expired(token: &str) -> bool {
+    let exp = jwt_claims(token)["exp"].as_i64().unwrap_or(0);
+    exp > 0 && exp < chrono::Utc::now().timestamp()
 }

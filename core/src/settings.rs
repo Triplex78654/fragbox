@@ -56,6 +56,12 @@ pub fn load() -> Value {
         v["clipsDir"] = Value::String(dir.to_string_lossy().into());
     }
     std::fs::create_dir_all(ctx::s(&v, "clipsDir")).ok();
+    // « Son du jeu » réglé sur le micro : les clips enregistraient ta voix à la place du jeu. On repasse sur le son du PC.
+    let game = ctx::s(&v, "gameAudioDevice");
+    if !game.is_empty() && game != "__loopback__" && (game == ctx::s(&v, "micDevice") || game.to_lowercase().contains("micro")) {
+        v["gameAudioDevice"] = json!("__loopback__");
+        if let Ok(t) = serde_json::to_string_pretty(&v) { std::fs::write(file(), t).ok(); }
+    }
     *c = Some(v.clone());
     v
 }
