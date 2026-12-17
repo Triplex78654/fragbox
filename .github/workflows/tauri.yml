@@ -21,9 +21,9 @@ jobs:
         shell: bash
         run: |
           mkdir -p ff && cd ff && npm init -y >/dev/null && npm i ffmpeg-static@5.2.0 >/dev/null && cd ..
-          echo "FRAGBOX_FFMPEG=$PWD/ff/node_modules/ffmpeg-static/ffmpeg.exe" >> "$GITHUB_ENV"
+          echo "FRAGBOX_FFMPEG=$(pwd -W)/ff/node_modules/ffmpeg-static/ffmpeg.exe" >> "$GITHUB_ENV"
           curl -sSfL -o test_demo.dem https://github.com/LaihoE/demoparser/raw/2e83bd2b0308d7e04e45067b476441b2026ad3c4/src/parser/test_demo.dem \
-            && echo "FRAGBOX_TEST_DEMO=$PWD/test_demo.dem" >> "$GITHUB_ENV" || echo "Démo de test indisponible : analyse non testée"
+            && echo "FRAGBOX_TEST_DEMO=$(pwd -W)/test_demo.dem" >> "$GITHUB_ENV" || echo "Démo de test indisponible : analyse non testée"
       - name: Tests du moteur
         run: cargo test -p fragbox-core --release
       - name: Capture d'écran Windows (indicatif)
