@@ -236,6 +236,10 @@ pub fn save_match(m: &Value) {
     ctx::emit("cs2:matches:changed", json!(null));
 }
 
+pub fn delete_match_file(id: &str) {
+    std::fs::remove_file(data_dir().join("matches").join(format!("{id}.json"))).ok();
+}
+
 fn find_match(id: &str) -> Result<Value> {
     list_matches().into_iter().find(|m| ctx::s(m, "id") == id).ok_or_else(|| anyhow!("Match introuvable."))
 }
@@ -319,7 +323,8 @@ async fn do_sync(quiet: bool) -> Result<Vec<Value>> {
     // Puis on récupère les démos une par une pour que chaque match ait sa fiche complète (carte, stats, kills).
     // La création des clips, elle, reste à ta demande.
     if settings::load()["cs2AutoFetch"].as_bool() != Some(false) {
-        let todo: Vec<String> = list_matches().into_iter().filter(|m| m["remote"].as_bool() == Some(true) && m["expired"].as_bool() != Some(true)).map(|m| ctx::s(&m, "id")).collect();
+        // Seulement tes nouveaux matchs Steam : l'historique Leetify (jusqu'à 100 matchs, ~100 Mo chacun) se récupère à la demande.
+        let todo: Vec<String> = list_matches().into_iter().filter(|m| m["remote"].as_bool() == Some(true) && m["expired"].as_bool() != Some(true) && !ctx::s(m, "shareCode").is_empty()).map(|m| ctx::s(&m, "id")).collect();
         let n = todo.len();
         for (i, id) in todo.into_iter().enumerate() {
             if recorder::cs2_running() && ctx::b(&settings::load()["steam"], "botIsMain") { ctx::log("CS2 est ouvert : la suite des téléchargements attend la prochaine vérification."); break; }
@@ -338,9 +343,8 @@ async fn do_sync(quiet: bool) -> Result<Vec<Value>> {
 pub async fn fetch_match(id: &str) -> Result<Value> {
     let m = find_match(id)?;
     let code = ctx::s(&m, "shareCode");
-    if code.is_empty() { return Err(anyhow!("Ce match n'a pas de code de partage.")); }
     let played = { let p = ctx::s(&m, "playedAt"); if p.is_empty() { None } else { Some(p) } };
-    let url = { let u = ctx::s(&m, "demoUrl"); if !u.is_empty() { u } else { steam::demo_url_for(&code).await?.0 } };
+    let url = { let u = ctx::s(&m, "demoUrl"); if !u.is_empty() { u } else if !code.is_empty() { steam::demo_url_for(&code).await?.0 } else { return Err(anyhow!("La démo de ce match n'est pas disponible.")); } };
     let demo = data_dir().join("demos").join(format!("{id}.dem"));
     ctx::emit("cs2:fetch", json!({ "id": id, "text": "Téléchargement de la démo…" }));
     if let Err(e) = download_demo(&url, &demo).await {
@@ -349,7 +353,7 @@ pub async fn fetch_match(id: &str) -> Result<Value> {
         return Err(e);
     }
     ctx::emit("cs2:fetch", json!({ "id": id, "text": "Analyse de la démo…" }));
-    process_demo_file(&demo, Some(id.to_string()), Some(code), played).await
+    process_demo_file(&demo, Some(id.to_string()), if code.is_empty() { None } else { Some(code) }, played).await
 }
 
 // ---------- Configuration automatique ----------

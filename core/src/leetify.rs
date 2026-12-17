@@ -75,7 +75,13 @@ pub async fn sync() -> Result<usize> {
             if t["team_number"].as_i64() == Some(my_team) { won = t["score"].as_i64(); } else { lost = t["score"].as_i64(); }
         }
         let leetify = json!({ "id": ctx::s(lm, "id"), "source": source, "rating": mine["rating"], "url": format!("https://leetify.com/app/match-details/{}", ctx::s(lm, "id")) });
-        if let Some(cur) = existing.iter().find(|m| ctx::s(m, "id") == id) {
+        // Même match déjà présent sous un autre identifiant (récupéré depuis Steam) : même carte, même heure de fin.
+        let when = chrono::DateTime::parse_from_rfc3339(&ctx::s(lm, "finished_at")).map(|d| d.timestamp()).unwrap_or(0);
+        let same_time = |m: &Value| chrono::DateTime::parse_from_rfc3339(&ctx::s(m, "playedAt")).map(|d| (d.timestamp() - when).abs() <= 120).unwrap_or(false);
+        let same_map = |m: &Value| { let c = ctx::s(m, "mapCode"); (!c.is_empty() && c == ctx::s(lm, "map_name")) || ctx::s(m, "map") == cs2::map_name(&ctx::s(lm, "map_name")) };
+        let twin = existing.iter().find(|m| ctx::s(m, "id") != id && !ctx::s(m, "id").starts_with("lt-") && same_time(m) && same_map(m));
+        if let Some(t) = twin { if id.starts_with("lt-") { cs2::delete_match_file(&id); } }
+        if let Some(cur) = twin.or_else(|| existing.iter().find(|m| ctx::s(m, "id") == id)) {
             let mut m = cur.clone();
             m["leetify"] = leetify;
             // Match déjà analysé depuis sa démo : on garde nos stats, plus complètes. Sinon, on prend celles de Leetify.
@@ -92,7 +98,8 @@ pub async fn sync() -> Result<usize> {
             "id": id, "remote": true, "source": source, "map": cs2::map_name(&ctx::s(lm, "map_name")), "mapCode": ctx::s(lm, "map_name"),
             "playedAt": ctx::s(lm, "finished_at"), "roundsWon": won, "roundsLost": lost, "result": result,
             "kills": mine["k"], "deaths": mine["d"], "assists": mine["a"], "headshots": ((mine["hs"].as_f64().unwrap_or(0.0) / 100.0) * mine["k"].as_f64().unwrap_or(0.0)).round(),
-            "expired": !source.starts_with("matchmaking"),
+            // Leetify donne parfois l'adresse de la démo chez Valve : on peut alors la récupérer comme les autres.
+            "demoUrl": ctx::s(lm, "replay_url"), "expired": ctx::s(lm, "replay_url").is_empty(),
             "stats": { "version": 0, "partial": true, "source": "leetify", "players": players },
             "leetify": leetify, "addedAt": chrono::Utc::now().to_rfc3339(),
         });
