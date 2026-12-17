@@ -80,13 +80,13 @@ const tagOf = (c) => c.tag || (c.source === 'voix' ? 'Clip vocal' : c.edited ? '
 
 function go(view, extra = {}) {
   Object.assign(state, { view }, extra);
-  $$('.nav-item').forEach((b) => b.setAttribute('aria-current', b.dataset.view === view || (view === 'clip' && b.dataset.view === 'library') || (view === 'replay' && b.dataset.view === 'matches') ? 'page' : 'false'));
+  $$('.nav-item').forEach((b) => b.setAttribute('aria-current', b.dataset.view === view || (view === 'clip' && b.dataset.view === 'library') || ((view === 'replay' || view === 'match') && b.dataset.view === 'matches') ? 'page' : 'false'));
   render();
   main.scrollTop = 0;
 }
 
 function render() {
-  const views = { library: viewLibrary, clip: viewClip, matches: viewMatches, movies: viewMovies, settings: viewSettings, replay: viewReplay, stats: viewStats };
+  const views = { library: viewLibrary, clip: viewClip, matches: viewMatches, match: viewMatch, movies: viewMovies, settings: viewSettings, replay: viewReplay, stats: viewStats };
   (views[state.view] || viewLibrary)();
   renderGames();
 }
@@ -444,52 +444,29 @@ function selOf(m) {
 }
 const resultLabel = (m) => ({ win: 'Victoire', loss: 'Défaite', draw: 'Égalité' }[m.result] || '');
 
-// Match trouvé sur Steam mais pas encore téléchargé : on l'affiche avec un bouton pour le récupérer.
-function remoteRow(m) {
+// Une ligne par match, façon historique Leetify : même présentation qu'il soit déjà analysé ou pas encore récupéré.
+function matchRow(m) {
+  const me = meOf(m);
   const busy = state.fetching?.[m.id];
   const hs = m.kills ? Math.round(((m.headshots || 0) / m.kills) * 100) : null;
-  return `<article class="mrow remote" aria-labelledby="m-${esc(m.id)}">
-    <div class="mrow-top">
-    <div class="map-tile ${esc(m.result || '')}"><span aria-hidden="true">CS2</span></div>
-    <div class="mrow-head">
-      <span class="mrow-title"><b id="m-${esc(m.id)}">Match CS2</b><span class="sub">${m.expired ? 'Démo expirée chez Valve' : busy ? esc(busy) : esc(m.playedAt ? fmtWhen(m.playedAt) : 'En attente de récupération')}</span></span>
-      ${m.result ? `<span class="result ${esc(m.result)}">${resultLabel(m)}<b>${m.roundsWon} – ${m.roundsLost}</b></span>` : '<span></span>'}
-      ${m.kills != null ? `<span class="kda"><b>${m.kills} / ${m.deaths ?? '–'} / ${m.assists ?? '–'}</b><span>K / D / A</span></span>` : '<span></span>'}
-      ${hs != null ? `<span class="kda"><b>${hs} %</b><span>à la tête</span></span>` : '<span></span>'}
-      <span class="mrow-tags">${m.expired
-        ? '<span class="sub">Valve ne garde plus cette démo.</span>'
-        : busy ? '<span class="spinner" aria-hidden="true"></span>' : `<button class="btn small" data-fetch="${esc(m.id)}">Récupérer maintenant</button>`}</span>
-      <span></span>
-    </div>
-    </div>
-  </article>`;
-}
-
-function matchRow(m) {
-  if (m.remote) return remoteRow(m);
-  const open = state.openMatch === m.id;
-  const hs = m.kills ? Math.round((m.headshots / m.kills) * 100) : 0;
-  const c0 = matchClips(m)[0];
-  const cl = c0 && state.clips.find((c) => c.file === c0.file);
-  const img = cl?.thumb || m.mapImage;
-  const canWatch = !!(m.movie || m.demoPath);
-  const watchLabel = m.demoPath ? `Revoir le match sur ${m.map}` : `Regarder la vidéo du match sur ${m.map}`;
-  return `<article class="mrow${open ? ' open' : ''}" aria-labelledby="m-${esc(m.id)}">
-    <div class="mrow-top">
-    <button class="map-tile${img ? ' has-img' : ''} ${esc(m.result || '')}" data-watch="${esc(m.id)}" ${canWatch ? '' : 'disabled'} aria-label="${esc(watchLabel)}" title="${canWatch ? esc(m.demoPath ? 'Revoir le match' : 'Regarder la vidéo du match') : 'Démo supprimée'}">
-      ${img ? `<img src="${fileUrl(img)}" alt="">` : `<span aria-hidden="true">${esc(m.map)}</span>`}
-      ${canWatch ? '<i class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></i>' : ''}
+  const img = m.mapImage;
+  const status = m.remote
+    ? (m.expired ? '<span class="sub">Démo expirée chez Valve</span>'
+      : busy ? `<span class="fetching"><span class="spinner" aria-hidden="true"></span>${esc(busy)}</span>`
+      : `<button class="btn small" data-fetch="${esc(m.id)}">Récupérer</button>`)
+    : (m.highlights || []).slice(0, 3).map((h) => `<span class="pill${h.tag === 'Ace' ? ' ace' : ''}">${esc(h.tag)}</span>`).join('');
+  const cell = (v, label, cls = '') => `<span class="kda ${cls}"><b>${v}</b><span>${label}</span></span>`;
+  return `<article class="mrow${m.remote ? ' remote' : ''}">
+    <button class="mrow-link" ${m.remote ? 'disabled' : `data-goto="${esc(m.id)}"`} aria-label="${esc(`${m.map}, ${fmtWhen(m.playedAt)}`)}">
+      <span class="map-tile ${esc(m.result || '')}${img ? ' has-img' : ''}">${img ? `<img src="${fileUrl(img)}" alt="">` : `<span aria-hidden="true">${esc(m.map || 'CS2')}</span>`}</span>
+      <span class="mrow-title"><b>${esc(m.map && m.map !== 'Match CS2' ? m.map : 'Carte inconnue')}</b><span class="sub">${esc(m.playedAt ? fmtWhen(m.playedAt) : 'Date inconnue')}</span></span>
+      ${m.result ? `<span class="result ${esc(m.result)}">${resultLabel(m)}<b>${m.roundsWon} – ${m.roundsLost}</b></span>` : '<span class="result"><b>–</b></span>'}
+      ${cell(me ? `<span class="r ${ratingBand(me.rating)[1]}">${fmtRating(me.rating)}</span>` : '–', 'Note')}
+      ${cell(m.kills != null ? `${m.kills} / ${m.deaths ?? '–'} / ${m.assists ?? '–'}` : '–', 'K / D / A')}
+      ${cell(me ? me.adr : '–', 'ADR')}
+      ${cell(hs != null ? `${hs} %` : '–', 'à la tête')}
     </button>
-    <button class="mrow-head" data-open-match="${esc(m.id)}" aria-expanded="${open}">
-      <span class="mrow-title"><b id="m-${esc(m.id)}">${esc(m.map)}</b><span class="sub">${esc(fmtWhen(m.playedAt))}</span></span>
-      ${m.result ? `<span class="result ${esc(m.result)}">${resultLabel(m)}<b>${m.roundsWon} – ${m.roundsLost}</b></span>` : '<span></span>'}
-      <span class="kda"><b>${m.kills} / ${m.deaths ?? '–'} / ${m.assists ?? '–'}</b><span>K / D / A</span></span>
-      <span class="kda"><b>${hs} %</b><span>à la tête</span></span>
-      <span class="mrow-tags">${(m.highlights || []).slice(0, 3).map((h) => `<span class="pill${h.tag === 'Ace' ? ' ace' : ''}">${esc(h.tag)}</span>`).join('')}</span>
-      <svg viewBox="0 0 24 24" aria-hidden="true" class="chev"><path d="M6 9l6 6 6-6"/></svg>
-    </button>
-    </div>
-    ${open ? matchDetail(m) : ''}
+    <span class="mrow-tags">${status}</span>
   </article>`;
 }
 
@@ -561,7 +538,6 @@ function matchDetail(m) {
         <span class="card-title">Manche ${c.round || ''}</span></button>`; }).join('')}</div>` : ''}
     <div class="kr-head"><h3 class="mh">Tes kills, manche par manche</h3>${clips.length ? `<button class="btn small" data-choose="${esc(m.id)}">${choosing ? 'Annuler' : 'Filmer d\'autres kills'}</button>` : ''}</div>
     ${rows ? `<div class="krounds">${rows}</div>` : '<p class="sub">Aucun kill trouvé dans ce match.</p>'}
-    ${scoreboard(m)}
     ${choosing && clips.length ? `<div class="make-bar"><span><b>${sel.size}</b> kill${sel.size > 1 ? 's' : ''} choisi${sel.size > 1 ? 's' : ''}</span><span class="spacer"></span><button class="btn primary" data-record="${esc(m.id)}" ${sel.size && m.demoPath ? '' : 'disabled'}>Filmer ces kills</button></div>` : ''}
   </div>`;
 }
@@ -571,7 +547,6 @@ async function viewMatches() {
   const st = s.steam || {};
   const ready = st.apiKey && st.steamId64 && st.authCode && st.lastShareCode;
   const botOk = !!st.botRefreshToken;
-  if (state.openMatch === undefined && state.matches.length) state.openMatch = (state.matches.find((x) => !x.remote) || {}).id;
 
   const setup = `<section class="section" aria-labelledby="easyTitle">
     <h2 id="easyTitle">Le plus simple : depuis CS2</h2>
@@ -612,42 +587,49 @@ async function viewMatches() {
   </div>`;
 
   bindCommon();
+  bindMatchActions();
+}
+
+const rerender = () => { const y = main.scrollTop; (state.view === 'match' ? viewMatch : viewMatches)(); main.scrollTop = y; };
+function openMatchPage(id) { state.matchTab = state.matchTab && state.matchId === id ? state.matchTab : 'resume'; go('match', { matchId: id }); }
+
+function bindMatchActions() {
   $$('[data-ext]').forEach((x) => x.onclick = (ev) => { ev.preventDefault(); api.call('app:openExternal', x.dataset.ext); });
-  $('#importDemo').onclick = importDemo;
+  if ($('#importDemo')) $('#importDemo').onclick = importDemo;
   const openSetup = () => { const b = $('#setupBox'); if (b.tagName === 'DETAILS') b.open = true; b.scrollIntoView({ behavior: 'smooth' }); };
   ['#goSetup', '#goSetup2'].forEach((sel) => { const x = $(sel); if (x) x.onclick = openSetup; });
   $$('[data-qr]').forEach((b) => b.onclick = qrBox);
   $$('[data-fetch]').forEach((b) => b.onclick = async () => {
     const id = b.dataset.fetch;
     state.fetching = { ...(state.fetching || {}), [id]: 'Téléchargement…' };
-    viewMatches();
-    try { await api.call('cs2:fetchMatch', id); state.openMatch = id; toast('Match téléchargé et analysé.'); }
+    rerender();
+    try { await api.call('cs2:fetchMatch', id); toast('Match téléchargé et analysé.'); }
     catch (e) { toast(e.message, 'err'); }
     delete state.fetching[id];
-    await loadMatches(); if (state.view === 'matches') viewMatches();
+    await loadMatches(); rerender();
   });
   const remoteN = state.matches.filter((x) => x.remote && !x.expired).length;
   const all = $('#fetchAll'); if (all) all.onclick = async () => {
     for (const m of state.matches.filter((x) => x.remote && !x.expired)) {
-      state.fetching = { ...(state.fetching || {}), [m.id]: 'Téléchargement…' }; if (state.view === 'matches') viewMatches();
+      state.fetching = { ...(state.fetching || {}), [m.id]: 'Téléchargement…' }; rerender();
       try { await api.call('cs2:fetchMatch', m.id); } catch (e) { toast(e.message, 'err'); }
       delete state.fetching[m.id];
-      await loadMatches(); if (state.view === 'matches') viewMatches();
+      await loadMatches(); rerender();
     }
   };
   void remoteN;
-  $$('[data-open-match]').forEach((b) => b.onclick = () => { const id = b.dataset.openMatch; state.openMatch = state.openMatch === id ? null : id; viewMatches(); });
+  $$('[data-goto]').forEach((b) => b.onclick = () => openMatchPage(b.dataset.goto));
   $$('[data-kill]').forEach((c) => c.onchange = () => {
     const [id, tick] = c.dataset.kill.split('|');
     const m = state.matches.find((x) => x.id === id); const sel = selOf(m);
     if (c.checked) sel.add(+tick); else sel.delete(+tick);
-    const y = main.scrollTop; viewMatches(); main.scrollTop = y;
+    rerender();
   });
   $$('[data-choose]').forEach((b) => b.onclick = () => {
     const id = b.dataset.choose;
     state.choosing = state.choosing === id ? null : id;
     if (state.choosing !== id) killSel.delete(id);
-    const y = main.scrollTop; viewMatches(); main.scrollTop = y;
+    rerender();
   });
   $$('[data-reveal]').forEach((b) => b.onclick = () => api.call('lib:reveal', b.dataset.reveal));
   $$('[data-playfile]').forEach((b) => b.onclick = () => api.call('lib:play', b.dataset.playfile));
@@ -665,13 +647,13 @@ async function viewMatches() {
     mv.onended = () => {
       const m = state.matches.find((x) => x.id === mv.dataset.match);
       const n = matchClips(m).length; const i = state.playIdx?.[m.id] ?? 0;
-      if (i + 1 < n) { state.playIdx = { ...state.playIdx, [m.id]: i + 1 }; const y = main.scrollTop; viewMatches(); main.scrollTop = y; $('#mvideo')?.play(); }
+      if (i + 1 < n) { state.playIdx = { ...state.playIdx, [m.id]: i + 1 }; rerender(); $('#mvideo')?.play(); }
     };
   }
   $$('[data-play]').forEach((b) => b.onclick = () => {
     const [id, i, off] = b.dataset.play.split('|');
     state.playIdx = { ...state.playIdx, [id]: +i };
-    const y = main.scrollTop; viewMatches(); main.scrollTop = y;
+    rerender();
     const v = $('#mvideo');
     if (v) { v.currentTime = Math.max(0, +off - 2); v.play(); v.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
   });
@@ -681,22 +663,22 @@ async function viewMatches() {
     const h = m.highlights.find((x) => String(x.round) === round);
     const all = (h.ticks || []).every((t) => sel.has(t));
     (h.ticks || []).forEach((t) => (all ? sel.delete(t) : sel.add(t)));
-    const y = main.scrollTop; viewMatches(); main.scrollTop = y;
+    rerender();
   });
-  $('#scanReplays').onclick = async () => {
+  if ($('#scanReplays')) $('#scanReplays').onclick = async () => {
     const r = await act(() => api.call('cs2:importReplays'), (x) => (x.length ? `${x.length} match(s) ajouté(s).` : 'Aucune nouvelle démo dans CS2.'));
-    if (r) { await loadMatches(); viewMatches(); }
+    if (r) { await loadMatches(); rerender(); }
   };
-  $('#saveSteam').onclick = async () => {
+  if ($('#saveSteam')) $('#saveSteam').onclick = async () => {
     await saveSettings({ steam: { apiKey: $('#sApi').value.trim(), steamId64: $('#sId').value.trim(), authCode: $('#sAuth').value.trim(), lastShareCode: $('#sCode').value.trim() } }, 'Infos Steam enregistrées.');
-    viewMatches();
+    rerender();
   };
 
   const sync = $('#sync');
   if (sync) sync.onclick = async () => {
     sync.disabled = true; sync.textContent = 'Recherche…';
     await act(() => api.call('cs2:sync'), (r) => (r.length ? `${r.length} match(s) ajouté(s).` : 'Tout est à jour.'));
-    await loadMatches(); viewMatches();
+    await loadMatches(); rerender();
   };
   $$('[data-record]').forEach((b) => b.onclick = async () => {
     const id = b.dataset.record;
@@ -709,10 +691,9 @@ async function viewMatches() {
     killSel.delete(id); state.choosing = null; state.playIdx = { ...state.playIdx, [id]: 0 };
     await loadMatches(); await loadClips();
     if (r && r.movie) { state.movies = await api.call('movie:list'); api.call('lib:reveal', r.movie); }
-    viewMatches();
+    rerender();
   });
 }
-
 
 // Icônes du fil des kills, tirées des fichiers de CS2 (null tant qu'elles ne sont pas chargées).
 let ICONS = null;
@@ -1276,18 +1257,113 @@ function premierBadge(r) {
   return `<span class="premier ${premierTier(r)}"><b>${String(r).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')}</b></span>`;
 }
 
+const BUY = { pistol: 'Pistolets', eco: 'Éco', semi: 'Demi-achat', force: 'Force buy', full: 'Achat complet' };
+const SIDE = { 2: 'T', 3: 'CT' };
+const myId = () => String(state.settings?.steam?.steamId64 || '');
+const nameOf = (m) => { const map = new Map((m.stats?.players || []).map((p) => [p.id, p.name])); return (id) => map.get(id) || '?'; };
+// Équipe finale du joueur ; les manches donnent le côté (T/CT) de chacun à chaque manche.
+const myTeamIn = (m, r) => (r.side ? r.side[myId()] : null) ?? meOf(m)?.team;
+
 function scoreboard(m) {
-  if (!m.stats) return '';
-  const me = String(state.settings?.steam?.steamId64);
+  if (!m.stats) return '<p class="sub">Les statistiques de ce match ne sont pas encore calculées.</p>';
+  const me = myId();
   const myTeam = meOf(m)?.team;
   const teams = [...new Set(m.stats.players.map((p) => p.team))].sort((a, b) => (a === myTeam ? -1 : b === myTeam ? 1 : 0));
-  const table = (tn) => `<table class="board"><thead><tr><th scope="col">${tn === myTeam ? 'Ton équipe' : 'Adversaires'}</th><th scope="col">K</th><th scope="col">D</th><th scope="col">A</th><th scope="col">ADR</th><th scope="col">HS</th><th scope="col">KAST</th><th scope="col">Ouv.</th><th scope="col">Note</th></tr></thead><tbody>
-    ${m.stats.players.filter((p) => p.team === tn).map((p) => `<tr class="${p.id === me ? 'me' : ''}"><th scope="row">${esc(p.name)}</th><td>${p.k}</td><td>${p.d}</td><td>${p.a}</td><td>${p.adr}</td><td>${p.hs}%</td><td>${p.kast}%</td><td>${p.open.won}/${p.open.att}</td><td class="r ${ratingBand(p.rating)[1]}">${fmtRating(p.rating)}</td></tr>`).join('')}
+  const score = (tn) => (tn === myTeam ? m.roundsWon : m.roundsLost);
+  const table = (tn) => `<div class="board-wrap"><div class="board-title ${tn === myTeam ? 'mine' : ''}"><b>${tn === myTeam ? 'Ton équipe' : 'Adversaires'}</b><span class="board-score">${score(tn) ?? ''}</span></div>
+    <table class="board"><thead><tr><th scope="col">Joueur</th><th scope="col" title="Note d'impact façon Leetify">Note</th><th scope="col">K</th><th scope="col">D</th><th scope="col">A</th><th scope="col">+/-</th><th scope="col">ADR</th><th scope="col">KAST</th><th scope="col">HS</th><th scope="col" title="Duels d'ouverture gagnés / tentés">1ers duels</th><th scope="col">Clutchs</th><th scope="col" title="Note côté T / côté CT">T / CT</th></tr></thead><tbody>
+    ${m.stats.players.filter((p) => p.team === tn).map((p) => `<tr class="${p.id === me ? 'me' : ''}"><th scope="row">${esc(p.name)}</th><td class="r ${ratingBand(p.rating)[1]}">${fmtRating(p.rating)}</td><td>${p.k}</td><td>${p.d}</td><td>${p.a}</td><td class="${p.k - p.d > 0 ? 'pos' : p.k - p.d < 0 ? 'neg' : ''}">${p.k - p.d > 0 ? '+' : ''}${p.k - p.d}</td><td>${p.adr}</td><td>${p.kast} %</td><td>${p.hs} %</td><td>${p.open.won}/${p.open.att}</td><td>${p.clutch.won}/${p.clutch.att}</td><td class="sub">${p.ratingT != null ? `${fmtRating(p.ratingT)} / ${fmtRating(p.ratingCT)}` : '–'}</td></tr>`).join('')}
+  </tbody></table></div>`;
+  return teams.map(table).join('');
+}
+
+// Courbe des chances de victoire de ton équipe pendant la manche.
+function probLine(pts, mine, w = 180, h = 34) {
+  if (!pts?.length) return '';
+  const T = Math.max(1, pts[pts.length - 1][0]);
+  const y = (p) => (h - 3 - (mine === 3 ? p : 1 - p) * (h - 6)).toFixed(1);
+  let d = `M0,${y(pts[0][1])}`;
+  for (const [t, p] of pts.slice(1)) d += ` H${((t / T) * w).toFixed(1)} V${y(p)}`;
+  return `<svg class="prob" viewBox="0 0 ${w} ${h}" aria-hidden="true"><line x1="0" x2="${w}" y1="${h / 2}" y2="${h / 2}" class="mid"/><path d="${d}"/></svg>`;
+}
+
+function roundsTab(m) {
+  const rs = m.stats?.rounds || [];
+  if (!rs.length || !rs[0].kills) return '<p class="sub">Le détail des manches se calcule au prochain démarrage de Fragbox (une seule fois par match).</p>';
+  const name = nameOf(m); const me = myId();
+  return `<p class="sub">La courbe montre les chances de victoire de ton équipe pendant la manche : chaque kill la fait monter ou descendre, la pose de la bombe aussi.</p>
+  <div class="rlist">${rs.map((r) => {
+    const mine = myTeamIn(m, r); const won = r.winner === mine; const other = mine === 3 ? 2 : 3;
+    const imp = r.impact?.[me];
+    return `<div class="rrow ${won ? 'w' : 'l'}">
+      <span class="rn"><b>${r.n}</b><span>${won ? 'Gagnée' : 'Perdue'}</span><span class="sidetag s${mine}">${SIDE[mine] || ''}</span></span>
+      <span class="rbuy"><span>${esc(BUY[r.buy?.[mine]] || '')}</span><span class="sub">contre ${esc((BUY[r.buy?.[other]] || '').toLowerCase())}</span></span>
+      ${probLine(r.prob, mine)}
+      <span class="rfeed">${(r.kills || []).filter((k) => !k.plant).map((k) => {
+        const kt = r.side?.[k.k]; const vt = r.side?.[k.v];
+        return `<span class="kf small${k.k === me || k.v === me ? ' me' : ''}"><span class="t${kt}">${esc(k.k ? name(k.k) : 'Monde')}</span>${ICONS ? `<span class="icons">${killIcons({ wr: k.w, w: k.w, hs: k.hs, wall: k.wall, smoke: k.smoke, ns: k.ns, blind: k.blind, air: k.air })}</span>` : `<span class="w">${esc(k.w)}</span>`}<span class="t${vt}">${esc(name(k.v))}</span></span>`;
+      }).join('')}${r.planted ? '<span class="pill bomb">Bombe posée</span>' : ''}${r.clutch && r.clutch.id === me ? `<span class="pill ace">Clutch 1v${r.clutch.vs}${r.clutch.won ? ' gagné' : ''}</span>` : ''}</span>
+      <span title="Chances de victoire que tu as fait gagner (ou perdre) à ton équipe" class="rimp ${imp > 0 ? 'pos' : imp < 0 ? 'neg' : ''}">${imp != null ? `${imp > 0 ? '+' : ''}${imp.toFixed(0)} %` : ''}</span>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function duelsTab(m) {
+  const st = m.stats; if (!st?.duels) return '<p class="sub">Les duels se calculent au prochain démarrage de Fragbox.</p>';
+  const myTeam = meOf(m)?.team;
+  const mine = st.players.filter((p) => p.team === myTeam); const them = st.players.filter((p) => p.team !== myTeam);
+  const n = new Map(st.duels.map(([a, b, c]) => [`${a}|${b}`, c]));
+  return `<p class="sub">Combien de fois chaque joueur de ton équipe (en ligne) a tué chaque adversaire (en colonne), et l'inverse.</p>
+  <div class="duels-wrap"><table class="board duels"><thead><tr><th scope="col"></th>${them.map((p) => `<th scope="col">${esc(p.name)}</th>`).join('')}</tr></thead><tbody>
+  ${mine.map((a) => `<tr class="${a.id === myId() ? 'me' : ''}"><th scope="row">${esc(a.name)}</th>${them.map((b) => { const x = n.get(`${a.id}|${b.id}`) || 0, y = n.get(`${b.id}|${a.id}`) || 0; return `<td class="${x > y ? 'pos' : x < y ? 'neg' : ''}">${x} – ${y}</td>`; }).join('')}</tr>`).join('')}
+  </tbody></table></div>`;
+}
+
+function utilTab(m) {
+  if (!m.stats) return '';
+  const myTeam = meOf(m)?.team;
+  const rows = [...m.stats.players].sort((a, b) => (a.team === myTeam ? -1 : 1) - (b.team === myTeam ? -1 : 1));
+  return `<table class="board"><thead><tr><th scope="col">Joueur</th><th scope="col">Flashs</th><th scope="col">Ennemis aveuglés</th><th scope="col">Kills aidés par flash</th><th scope="col">Fumées</th><th scope="col">HE</th><th scope="col">Dégâts HE</th><th scope="col">Molotovs</th><th scope="col">Dégâts feu</th><th scope="col">Précision</th></tr></thead><tbody>
+    ${rows.map((p) => `<tr class="${p.id === myId() ? 'me' : ''}"><th scope="row"><span class="t${p.team}">${esc(p.name)}</span></th><td>${p.util.flashes}</td><td>${p.util.enemiesFlashed}</td><td>${p.util.flashAssists}</td><td>${p.util.smokes}</td><td>${p.util.he}</td><td>${Math.round(p.util.heDmg)}</td><td>${p.util.fire}</td><td>${Math.round(p.util.fireDmg)}</td><td>${p.acc.pct} %</td></tr>`).join('')}
   </tbody></table>`;
-  const mine = meOf(m);
-  const bars = mine ? `<div class="rbars" aria-label="Ta note manche par manche">${mine.roundImpact.map((v, i) => `<span title="Manche ${i + 1} : ${v > 0 ? '+' : ''}${v}" class="${v >= 0 ? 'up' : 'down'}" style="height:${Math.min(100, Math.abs(v))}%"></span>`).join('')}</div>` : '';
-  return `<div class="kr-head"><h3 class="mh">Tableau des scores</h3></div>${teams.map(table).join('')}
-    ${bars ? `<div class="kr-head"><h3 class="mh">Ton impact manche par manche</h3><span class="sub">Au-dessus de la ligne, tu as fait gagner des chances de victoire à ton équipe.</span></div>${bars}` : ''}`;
+}
+
+// Page d'un match, façon Leetify + Allstar : résumé, manches, duels, utilitaires, kills et clips.
+function viewMatch() {
+  const m = state.matches.find((x) => x.id === state.matchId);
+  if (!m) return go('matches');
+  const me = meOf(m);
+  const tab = state.matchTab || 'resume';
+  const tabs = [['resume', 'Résumé'], ['rounds', 'Manches'], ['kills', 'Mes kills et clips'], ['duels', 'Duels'], ['util', 'Utilitaires']];
+  const body = tab === 'rounds' ? roundsTab(m) : tab === 'duels' ? duelsTab(m) : tab === 'util' ? utilTab(m) : tab === 'kills' ? matchDetail(m)
+    : `${me ? `<div class="kpis">
+        <div class="kpi"><span>Ta note</span><b><span class="r ${ratingBand(me.rating)[1]}">${fmtRating(me.rating)}</span></b><small>${ratingBand(me.rating)[0]}</small></div>
+        <div class="kpi"><span>K / D / A</span><b>${me.k} / ${me.d} / ${me.a}</b></div>
+        <div class="kpi"><span>ADR</span><b>${me.adr}</b></div><div class="kpi"><span>KAST</span><b>${me.kast} %</b></div>
+        <div class="kpi"><span>Tirs à la tête</span><b>${me.hs} %</b></div>
+        ${me.ratingT != null ? `<div class="kpi"><span>Côté T / CT</span><b>${fmtRating(me.ratingT)} <small>/</small> ${fmtRating(me.ratingCT)}</b></div>` : ''}
+      </div>` : ''}
+      ${(m.highlights || []).length ? `<div class="hl-row">${m.highlights.map((h) => `<span class="pill${h.tag === 'Ace' ? ' ace' : ''}">${esc(h.tag)} <small>manche ${h.round}</small></span>`).join('')}</div>` : ''}
+      ${scoreboard(m)}
+      ${me ? `<section class="box"><h2>Ton impact, manche par manche</h2><div class="rbars">${me.roundImpact.map((v, i) => `<span title="Manche ${i + 1} : ${v > 0 ? '+' : ''}${v}" class="${v >= 0 ? 'up' : 'down'}" style="height:${Math.min(100, Math.abs(v))}%"></span>`).join('')}</div><p class="sub">Au-dessus de la ligne, tu as fait gagner des chances de victoire à ton équipe.</p></section>` : ''}`;
+  main.innerHTML = `<div class="page match-page">
+    <header class="match-hero ${esc(m.result || '')}" ${m.mapImage ? `style="--hero:url('${fileUrl(m.mapImage)}')"` : ''}>
+      <button class="btn small" data-go="matches">← Matchs</button>
+      <div class="hero-main">
+        <div><h1>${esc(m.map)}</h1><p class="sub">${esc(fmtWhen(m.playedAt))}${m.shareCode ? ' · Matchmaking' : ''}</p></div>
+        <div class="hero-score ${esc(m.result || '')}"><span>${resultLabel(m)}</span><b>${m.roundsWon ?? '–'} : ${m.roundsLost ?? '–'}</b></div>
+      </div>
+      <div class="actions">
+        ${m.demoPath ? `<button class="btn" data-watch="${esc(m.id)}">Revoir en 2D / 3D</button><button class="btn" data-watch="${esc(m.id)}" data-cs2="1">Regarder dans CS2</button>` : ''}
+        <button class="btn primary" data-tab="kills">Créer mes clips</button>
+      </div>
+    </header>
+    <nav class="tabs" aria-label="Sections du match">${tabs.map(([k, l]) => `<button class="tab${k === tab ? ' on' : ''}" data-tab="${k}" aria-current="${k === tab ? 'page' : 'false'}">${l}</button>`).join('')}</nav>
+    <div class="tab-body">${body}</div>
+  </div>`;
+  bindCommon();
+  bindMatchActions();
+  $$('[data-tab]').forEach((b) => b.onclick = () => { state.matchTab = b.dataset.tab; viewMatch(); });
 }
 
 async function viewStats() {
@@ -1344,6 +1420,60 @@ async function viewStats() {
   const kpi = (label, value, sub = '') => `<div class="kpi"><span>${label}</span><b>${value}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
   const row = (label, value) => `<div class="srow"><span>${label}</span><b>${value}</b></div>`;
 
+  const stab = state.statsTab || 'apercu';
+  const all = state.matches.filter((m) => meOf(m));
+  let otherTab = '';
+  if (stab === 'cartes') {
+    const mm = new Map();
+    for (const m of all) {
+      const p = meOf(m); const x = mm.get(m.map) || { n: 0, w: 0, r: 0, rounds: 0, t: [], ct: [], img: m.mapImage };
+      x.n += 1; x.w += m.result === 'win' ? 1 : 0; x.r += p.rating * p.rounds; x.rounds += p.rounds;
+      if (p.ratingT != null) { x.t.push(p.ratingT); x.ct.push(p.ratingCT); }
+      mm.set(m.map, x);
+    }
+    const avgOf = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : null);
+    otherTab = `<p class="sub">Sur tes ${all.length} matchs analysés.</p><div class="map-cards">${[...mm].sort((a, b) => b[1].n - a[1].n).map(([map, x]) => {
+      const t = avgOf(x.t), ct = avgOf(x.ct), r = x.r / x.rounds;
+      return `<section class="map-card"${x.img ? ` style="--hero:url('${fileUrl(x.img)}')"` : ''}><h2>${esc(map)}</h2>
+        <div class="srow"><span>Victoires</span><b>${Math.round((x.w / x.n) * 100)} %</b></div><div class="srow"><span>Matchs</span><b>${x.n}</b></div>
+        <div class="srow"><span>Note</span><b class="r ${ratingBand(r)[1]}">${fmtRating(r)}</b></div>
+        <div class="srow"><span>Côté T</span><b class="r ${t != null ? ratingBand(t)[1] : ''}">${t != null ? fmtRating(t) : '–'}</b></div>
+        <div class="srow"><span>Côté CT</span><b class="r ${ct != null ? ratingBand(ct)[1] : ''}">${ct != null ? fmtRating(ct) : '–'}</b></div></section>`;
+    }).join('')}</div>`;
+  } else if (stab === 'coequipiers') {
+    const mates = new Map();
+    for (const m of all) {
+      const me = meOf(m);
+      for (const p of m.stats.players) {
+        if (p.id === me.id || p.team !== me.team) continue;
+        const x = mates.get(p.id) || { name: p.name, n: 0, w: 0, mine: 0, theirs: 0 };
+        x.name = p.name; x.n += 1; x.w += m.result === 'win' ? 1 : 0; x.mine += me.rating; x.theirs += p.rating;
+        mates.set(p.id, x);
+      }
+    }
+    const list = [...mates.values()].filter((x) => x.n >= 2).sort((a, b) => b.n - a.n);
+    otherTab = list.length ? `<p class="sub">Les joueurs avec qui tu as joué au moins 2 matchs.</p><table class="board"><thead><tr><th scope="col">Joueur</th><th scope="col">Matchs ensemble</th><th scope="col">Victoires ensemble</th><th scope="col">Ta note avec lui</th><th scope="col">Sa note</th></tr></thead><tbody>
+      ${list.map((x) => `<tr><th scope="row">${esc(x.name)}</th><td>${x.n}</td><td>${Math.round((x.w / x.n) * 100)} %</td><td class="r ${ratingBand(x.mine / x.n)[1]}">${fmtRating(x.mine / x.n)}</td><td class="r ${ratingBand(x.theirs / x.n)[1]}">${fmtRating(x.theirs / x.n)}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="empty"><h2>Pas encore de coéquipiers réguliers</h2><p>Ils apparaissent dès que tu as joué au moins 2 matchs analysés avec la même personne.</p></div>';
+  } else if (stab === 'records') {
+    const best = (f, label, fmt) => { let top = null; for (const m of all) { const v = f(m); if (v != null && (!top || v > top.v)) top = { v, m }; } return top ? `<button class="record" data-goto-match="${esc(top.m.id)}"><span>${label}</span><b>${fmt(top.v)}</b><small>${esc(top.m.map)} · ${esc(fmtWhen(top.m.playedAt))} · ${top.m.roundsWon ?? ''} : ${top.m.roundsLost ?? ''}</small></button>` : ''; };
+    const sorted = [...all].sort((a, b) => String(a.playedAt).localeCompare(String(b.playedAt)));
+    let streak = 0, cur = 0; for (const m of sorted) { cur = m.result === 'win' ? cur + 1 : 0; streak = Math.max(streak, cur); }
+    otherTab = `<div class="records">
+      ${best((m) => meOf(m).rating, 'Meilleure note', fmtRating)}
+      ${best((m) => meOf(m).k, 'Le plus de kills', (v) => v)}
+      ${best((m) => meOf(m).adr, 'Meilleur ADR', (v) => v)}
+      ${best((m) => meOf(m).a, 'Le plus de passes décisives', (v) => v)}
+      ${best((m) => meOf(m).hs * (meOf(m).k >= 10 ? 1 : 0) || null, 'Meilleur % à la tête (10 kills min.)', (v) => `${v} %`)}
+      ${best((m) => meOf(m).multi?.[5] || meOf(m).multi?.[4] ? (meOf(m).multi[5] * 10 + meOf(m).multi[4]) : null, 'Aces et 4K', (v) => `${Math.floor(v / 10)} ace, ${v % 10} × 4K`)}
+      ${best((m) => meOf(m).clutch.won || null, 'Clutchs gagnés', (v) => v)}
+      <div class="record"><span>Plus longue série de victoires</span><b>${streak}</b><small>sur tes matchs analysés</small></div>
+    </div>`;
+  } else if (stab === 'historique') {
+    otherTab = `<table class="board"><thead><tr><th scope="col">Carte</th><th scope="col">Date</th><th scope="col">Score</th><th scope="col">Note</th><th scope="col">K</th><th scope="col">D</th><th scope="col">K/D</th><th scope="col">ADR</th></tr></thead><tbody>
+      ${all.map((m) => { const p = meOf(m); return `<tr class="clickable" data-goto-match="${esc(m.id)}"><th scope="row">${esc(m.map)}</th><td>${esc(fmtWhen(m.playedAt))}</td><td class="${m.result === 'win' ? 'win' : m.result === 'loss' ? 'loss' : ''}">${m.roundsWon ?? ''} : ${m.roundsLost ?? ''}</td><td class="r ${ratingBand(p.rating)[1]}">${fmtRating(p.rating)}</td><td>${p.k}</td><td>${p.d}</td><td>${(p.k / Math.max(1, p.d)).toFixed(2)}</td><td>${p.adr}</td></tr>`; }).join('')}
+    </tbody></table>`;
+  }
   main.innerHTML = `<div class="page stats-page">
     <div class="stats-head">
       <div><h1>${esc(name)}</h1><p class="sub">${n ? `Sur tes ${n} derniers matchs analysés` : 'Aucun match analysé pour l\'instant'}</p></div>
@@ -1354,6 +1484,8 @@ async function viewStats() {
         ${!ranks.premier && !ranks.competitive ? `<div class="rank-card empty-rank"><span>Ton rang</span><small>Connecte ton compte Steam principal pour l'afficher.</small><button class="btn small primary" data-qr="1">Connecter mon compte Steam</button></div>` : ''}
       </div>
     </div>
+    <nav class="tabs" aria-label="Sections du profil">${[['apercu', 'Aperçu'], ['cartes', 'Cartes'], ['coequipiers', 'Coéquipiers'], ['records', 'Records'], ['historique', 'Historique']].map(([k, l]) => `<button class="tab${k === stab ? ' on' : ''}" data-stab="${k}">${l}</button>`).join('')}</nav>
+    ${stab !== 'apercu' ? otherTab : `
     ${hist.length > 1 ? `<section class="box"><h2>Évolution de ton rang Premier</h2>${chart(hist.map((h) => h.rating))}<p class="sub">De ${hist[0].rating} à ${hist[hist.length - 1].rating}, relevé à chaque connexion de Fragbox à Steam.</p></section>` : ''}
     ${n ? `
     <div class="kpis">
@@ -1379,11 +1511,12 @@ async function viewStats() {
     <section class="box"><h2>Derniers matchs</h2><table class="board"><thead><tr><th scope="col">Match</th><th scope="col">Score</th><th scope="col">K/D/A</th><th scope="col">ADR</th><th scope="col">HS</th><th scope="col">Note</th></tr></thead><tbody>
       ${games.slice(0, 12).map((m) => { const p = meOf(m); return `<tr class="clickable" data-goto-match="${esc(m.id)}"><th scope="row">${esc(m.map)} <span class="sub">${esc(fmtWhen(m.playedAt))}</span></th><td class="${m.result === 'win' ? 'win' : m.result === 'loss' ? 'loss' : ''}">${m.roundsWon ?? ''} – ${m.roundsLost ?? ''}</td><td>${p.k}/${p.d}/${p.a}</td><td>${p.adr}</td><td>${p.hs}%</td><td class="r ${ratingBand(p.rating)[1]}">${fmtRating(p.rating)}</td></tr>`; }).join('')}
     </tbody></table></section>`
-    : `<div class="empty"><h2>Pas encore de statistiques</h2><p>Les stats sont calculées à partir des démos de tes matchs. Télécharge un match dans CS2, ou connecte ton compte Steam pour les récupérer tout seul.</p><div class="actions"><button class="btn primary" data-qr="1">Connecter mon compte Steam</button><button class="btn" data-go="matches">Voir mes matchs</button></div></div>`}
+    : `<div class="empty"><h2>Pas encore de statistiques</h2><p>Les stats sont calculées à partir des démos de tes matchs. Télécharge un match dans CS2, ou connecte ton compte Steam pour les récupérer tout seul.</p><div class="actions"><button class="btn primary" data-qr="1">Connecter mon compte Steam</button><button class="btn" data-go="matches">Voir mes matchs</button></div></div>`}`}
   </div>`;
+  $$('[data-stab]').forEach((b) => b.onclick = () => { state.statsTab = b.dataset.stab; viewStats(); });
   bindCommon();
   $$('[data-qr]').forEach((b) => b.onclick = qrBox);
-  $$('[data-goto-match]').forEach((r) => r.onclick = () => { state.openMatch = r.dataset.gotoMatch; go('matches'); });
+  $$('[data-goto-match]').forEach((r) => r.onclick = () => openMatchPage(r.dataset.gotoMatch));
 }
 
 // Connexion Steam par QR code
@@ -1744,6 +1877,7 @@ api.on('cs2:matches', (m) => {
   state.matches = m;
   if (state.fetching) for (const id of Object.keys(state.fetching)) if (!m.some((x) => x.id === id && x.remote)) delete state.fetching[id];
   if (state.view === 'matches' && !document.activeElement?.matches('input')) viewMatches();
+  if (state.view === 'match' && $('#mvideo')?.paused !== false) { const cur = JSON.stringify(m.find((x) => x.id === state.matchId) || null); if (cur !== state.lastMatchJson) { state.lastMatchJson = cur; viewMatch(); } }
 });
 api.on('cs2:guard', guardBox);
 api.on('progress', ({ job, p }) => {

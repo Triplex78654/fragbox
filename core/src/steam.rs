@@ -192,6 +192,7 @@ pub async fn match_infos(codes: &[String]) -> Result<Vec<(String, Result<Value>)
             let ids: Vec<u32> = m.roundstatsall.iter().find_map(|r| r.reservation.as_ref().map(|x| x.account_ids.clone()).filter(|v| !v.is_empty()))
                 .or_else(|| m.roundstats_legacy.as_ref().and_then(|r| r.reservation.as_ref()).map(|x| x.account_ids.clone())).unwrap_or_default();
             let mut v = json!({ "demoUrl": url, "playedAt": time, "expired": url.is_none() });
+            if let Some(u) = &url { if let Some(map) = map_from_demo_start(u).await { v["mapCode"] = json!(map); v["map"] = json!(cs2::map_name(&map)); } }
             if let (Some(r), Some(me)) = (last, me) {
                 if let Some(i) = ids.iter().position(|a| *a == me) {
                     let at = |a: &Vec<i32>| a.get(i).copied();
@@ -209,6 +210,26 @@ pub async fn match_infos(codes: &[String]) -> Result<Vec<(String, Result<Value>)
         out.push((code.clone(), r));
     }
     Ok(out)
+}
+
+/// Nom de la carte lu dans les premiers octets de la démo (quelques centaines de Ko), sans la télécharger en entier.
+async fn map_from_demo_start(url: &str) -> Option<String> {
+    let res = reqwest::Client::new().get(url).header("Range", "bytes=0-1400000").timeout(Duration::from_secs(20)).send().await.ok()?;
+    let bytes = res.bytes().await.ok()?;
+    let mut out = Vec::new();
+    {
+        use std::io::Read;
+        let mut d = bzip2::read::BzDecoder::new(std::io::Cursor::new(bytes.to_vec()));
+        let mut buf = [0u8; 65536];
+        loop { match d.read(&mut buf) { Ok(0) | Err(_) => break, Ok(n) => { out.extend_from_slice(&buf[..n]); if out.len() > 4_000_000 { break; } } } }
+    }
+    // Dans l'en-tête, le nom de la carte est une chaîne protobuf : l'octet juste avant donne sa longueur.
+    let head = &out[..out.len().min(200_000)];
+    let re = regex::bytes::Regex::new(r"(?:de|cs|ar)_[a-z0-9_]{3,24}").ok()?;
+    let m = re.find(head)?;
+    let len = if m.start() > 0 { head[m.start() - 1] as usize } else { 0 };
+    let end = if (4..=32).contains(&len) && m.start() + len <= head.len() { m.start() + len } else { m.end() };
+    Some(String::from_utf8_lossy(&head[m.start()..end]).to_string())
 }
 
 /// Rangs Premier, compétitif et ailiers de ton compte.

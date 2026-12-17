@@ -424,7 +424,7 @@ pub async fn upgrade_old_matches() {
         let demo = PathBuf::from(ctx::s(&m, "demoPath"));
         if !demo.exists() { continue; }
         let old = (ctx::n(&m, "analysisVersion") as i64).max(1) < ANALYSIS_VERSION;
-        if !old && m.get("stats").map(|s| !s.is_null()).unwrap_or(false) { continue; }
+        if !old && (m["stats"]["version"].as_i64().unwrap_or(0) >= stats::STATS_VERSION || m["stats"].is_null() && m.get("stats").is_some()) { continue; }
         let me2 = me.clone();
         let res = tokio::task::spawn_blocking(move || -> Result<Value> {
             let mut next = m.clone();
