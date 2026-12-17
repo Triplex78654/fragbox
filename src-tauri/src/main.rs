@@ -188,6 +188,15 @@ async fn dispatch(app: &AppHandle, ch: &str, a: &[Value]) -> anyhow::Result<Valu
             update_state("downloading", json!({ "latest": u.version }));
             let mut got = 0usize;
             let latest = u.version.clone();
+            // Sous Windows, l'installeur ferme Fragbox et ne le relance pas toujours : un petit relais le rouvre
+            // une fois l'installation finie (l'instance unique évite un doublon s'il est déjà relancé).
+            #[cfg(windows)]
+            if let Ok(exe) = std::env::current_exe() {
+                use std::os::windows::process::CommandExt;
+                let script = format!("Start-Sleep -Seconds 20; Start-Process -FilePath '{}'", exe.to_string_lossy().replace('\'', "''"));
+                let _ = std::process::Command::new("powershell").args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+                    .creation_flags(0x00000008 | 0x00000200 | 0x08000000).spawn();
+            }
             u.download_and_install(|n, total| { got += n; if let Some(t) = total { update_state("downloading", json!({ "latest": latest, "progress": got as f64 / t as f64 })); } }, || {}).await?;
             update_state("ready", json!({ "progress": 1 }));
             app.restart();
