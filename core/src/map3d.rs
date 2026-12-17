@@ -107,14 +107,22 @@ pub async fn build(map: &str, root: &Path, textures: bool, progress: impl Fn(Val
 }
 
 /// Vrais modèles des joueurs (SAS côté CT, Phoenix côté T), tirés de pak01_dir.vpk.
-const AGENTS: [(&str, &str); 2] = [("ct", "characters/models/ctm_sas/ctm_sas.vmdl_c"), ("t", "characters/models/tm_phoenix/tm_phoenix.vmdl_c")];
+// Les fichiers sous characters/models/ ne sont que des coquilles (un cube orange de remplacement) :
+// les vrais modèles sont sous agents/models/.
+const AGENTS: [(&str, &str); 2] = [("ct", "agents/models/ctm_sas/ctm_sas.vmdl_c"), ("t", "agents/models/tm_phoenix/tm_phoenix.vmdl_c")];
+/// Version des modèles extraits : les anciens (cubes) sont refaits automatiquement.
+const AGENTS_VERSION: &str = "2";
 fn agent_path(k: &str) -> PathBuf { maps_dir().join("agents").join(k).join(format!("{k}.glb")) }
-pub fn agents_ready() -> bool { AGENTS.iter().all(|(k, _)| agent_path(k).exists()) }
+fn agents_stamp() -> PathBuf { maps_dir().join("agents").join("version.txt") }
+pub fn agents_ready() -> bool {
+    std::fs::read_to_string(agents_stamp()).map(|v| v.trim() == AGENTS_VERSION).unwrap_or(false) && AGENTS.iter().all(|(k, _)| agent_path(k).exists())
+}
 pub fn agents_status() -> Value { json!({ "ready": agents_ready(), "toolReady": find_tool().is_some() }) }
 
 pub async fn build_agents(root: &Path) -> Result<Value> {
     let exe = find_tool().ok_or_else(|| anyhow!("Source 2 Viewer n'est pas encore installé."))?;
     let pak = root.join("game/csgo/pak01_dir.vpk");
+    if !agents_ready() { std::fs::remove_dir_all(maps_dir().join("agents")).ok(); }
     for (k, model) in AGENTS {
         let file = agent_path(k);
         if file.exists() { continue; }
@@ -133,6 +141,12 @@ pub async fn build_agents(root: &Path) -> Result<Value> {
                 None => return Err(anyhow!("Modèle {k} non extrait : {}", String::from_utf8_lossy(&out.stderr).chars().rev().take(300).collect::<String>().chars().rev().collect::<String>())),
             }
         }
+        // Un fichier minuscule = cube de remplacement, pas un vrai modèle.
+        if std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0) < 50_000 {
+            std::fs::remove_file(&file).ok();
+            return Err(anyhow!("Le modèle {k} extrait est vide (cube de remplacement)."));
+        }
     }
+    std::fs::write(agents_stamp(), AGENTS_VERSION)?;
     Ok(agents_status())
 }
