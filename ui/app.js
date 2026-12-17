@@ -964,28 +964,32 @@ async function open3D() {
   if (!st.ready) return prepare3D(box);
   box.classList.add('three');
   box.innerHTML = `<div id="view3d"></div><div class="feed-overlay" id="rFeed"></div>
-    <div class="cam3d"><label class="sr" for="camSel">Caméra</label><select id="camSel"><option value="-1">Caméra libre</option>${rp.data.players.map((p, i) => `<option value="${i}" ${i === rp.data.me ? 'selected' : ''}>Suivre ${esc(p.name)}</option>`).join('')}</select></div>
+    <div class="cam3d"><label class="sr" for="camSel">Caméra</label><select id="camSel"><option value="-1">Caméra libre</option>${rp.data.players.map((p, i) => `<option value="${i}" ${i === rp.data.me ? 'selected' : ''}>Suivre ${esc(p.name)}</option>`).join('')}</select>
+      <label class="sr" for="camMode">Vue</label><select id="camMode"><option value="fp">Vue du joueur</option><option value="tp">Vue à l'épaule</option></select></div>
     <div class="loading3d" id="load3d">Chargement de la carte 3D…</div>`;
   const el = $('#view3d');
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
   renderer.setSize(el.clientWidth, el.clientHeight);
   renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
   el.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#9FB4C8');
   scene.fog = new THREE.Fog('#9FB4C8', 120, 400);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x555048, 1.1));
-  const sun = new THREE.DirectionalLight(0xfff1dc, 0.9); sun.position.set(40, 80, 20); scene.add(sun);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x6a6258, 1.0));
+  const sun = new THREE.DirectionalLight(0xfff1dc, 1.1); sun.position.set(40, 80, 20); scene.add(sun);
   const camera = new THREE.PerspectiveCamera(70, el.clientWidth / el.clientHeight, 0.1, 2000);
   const controls = new THREE.OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  w3 = { renderer, scene, camera, controls, el, players: [], fx: new THREE.Group(), follow: rp.data.me, ready: false };
+  w3 = { renderer, scene, camera, controls, el, players: [], fx: new THREE.Group(), follow: rp.data.me, chosen: rp.data.me, mode: 'fp', solids: [], ray: new THREE.Raycaster(), frame: 0, camDist: 3.2, ready: false };
   scene.add(w3.fx);
   $('#camSel').onchange = (e) => {
-    w3.follow = +e.target.value;
+    w3.follow = w3.chosen = +e.target.value;
     if (w3.follow < 0) { const t = w3.controls.target; w3.camera.position.set(t.x, t.y + 45, t.z + 35); }
   };
+  $('#camMode').onchange = (e) => { w3.mode = e.target.value; w3.camDist = 3.2; };
   new ResizeObserver(() => { if (!w3) return; renderer.setSize(el.clientWidth, el.clientHeight); camera.aspect = el.clientWidth / el.clientHeight; camera.updateProjectionMatrix(); }).observe(el);
 
   // Joueurs
@@ -1007,7 +1011,22 @@ async function open3D() {
   const code = String(rp.data.mapCode || '').startsWith('de_') ? rp.data.mapCode : st.file.split(/[\\/]/).pop().replace('.glb', '');
   loader.load(st.url || window.fragbox.proto(`maps3d/${encodeURIComponent(code)}/${encodeURIComponent(code)}.glb`), (gltf) => {
     if (!w3) return;
-    gltf.scene.traverse((o) => { if (o.isMesh && o.material) { o.material.side = THREE.DoubleSide; } });
+    // La carte apporte son propre soleil (intensité ~2000 en unités Source) qui brûle tout en blanc : on le retire.
+    const lights = [];
+    gltf.scene.traverse((o) => {
+      if (o.isLight) { lights.push(o); return; }
+      if (!o.isMesh || !o.material) return;
+      for (const m of [].concat(o.material)) {
+        m.side = THREE.DoubleSide;
+        m.vertexColors = false; // COLOR_0 sert de masque de mélange dans CS2, pas de couleur
+        if (m.emissiveMap == null && m.emissive) m.emissive.setRGB(0, 0, 0);
+        m.needsUpdate = true;
+      }
+      const n = (o.material.name || '').toLowerCase();
+      if (/sky|tools|clip|nodraw|trigger|invisible/.test(n)) { o.visible = false; return; }
+      if (!/foliage|leaves|grass|decal|overlay/.test(n)) w3.solids.push(o);
+    });
+    lights.forEach((l) => l.parent && l.parent.remove(l));
     scene.add(gltf.scene);
     $('#load3d')?.remove();
     w3.ready = true;
@@ -1104,14 +1123,40 @@ function draw3D(t) {
       m.position.copy(c); w3.fx.add(m);
     }
   }
-  // Caméra qui suit un joueur, à l'épaule.
-  const f = w3.follow >= 0 ? now[w3.follow] : null;
-  if (f && f.hp > 0 && !deathPos.has(w3.follow)) {
+  // Caméra qui suit un joueur ; s'il meurt, on passe à un coéquipier vivant (comme le spectateur de CS2).
+  const isAlive = (i) => { const s = now[i]; return !!s && s.hp > 0 && !deathPos.has(i); };
+  if (w3.chosen >= 0) {
+    let next = w3.follow;
+    if (isAlive(w3.chosen)) next = w3.chosen; // nouvelle manche : on revient au joueur choisi
+    else if (next < 0 || !isAlive(next)) {
+      const team = (now[w3.chosen] || deathPos.get(w3.chosen) || {}).team;
+      const alive = now.map((s, i) => i).filter(isAlive);
+      next = alive.find((i) => now[i].team === team) ?? alive[0] ?? w3.follow;
+    }
+    if (next !== w3.follow) { w3.follow = next; const sel = $('#camSel'); if (sel) sel.value = String(next); }
+  }
+  w3.players.forEach((P, i) => { if (P.grp.visible) P.grp.children.forEach((c) => (c.visible = !(w3.mode === 'fp' && i === w3.follow && w3.chosen >= 0))); });
+  const f = w3.follow >= 0 && w3.chosen >= 0 ? now[w3.follow] : null;
+  if (f && isAlive(w3.follow)) {
     const head = v3(f.x, f.y, (f.z || 0) + 64);
     const yaw = (f.yaw * Math.PI) / 180;
-    const want = head.clone().add(new THREE.Vector3(-Math.sin(yaw) * 3.2, 1.6, -Math.cos(yaw) * 3.2));
-    w3.camera.position.lerp(want, 0.15);
-    w3.controls.target.lerp(head.clone().add(new THREE.Vector3(Math.sin(yaw) * 4, 0, Math.cos(yaw) * 4)), 0.2);
+    const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    if (w3.mode === 'fp') {
+      w3.camera.position.lerp(head, 0.35);
+      w3.controls.target.lerp(head.clone().add(fwd.clone().multiplyScalar(4)), 0.35);
+    } else {
+      const back = new THREE.Vector3(-fwd.x * 3.2, 1.2, -fwd.z * 3.2);
+      // Pas à travers les murs : on rapproche la caméra si un mur se trouve entre elle et le joueur.
+      if (w3.solids.length && (w3.frame++ % 3 === 0)) {
+        const dir = back.clone().normalize();
+        w3.ray.set(head, dir); w3.ray.far = back.length();
+        const hit = w3.ray.intersectObjects(w3.solids, false)[0];
+        w3.camDist = hit ? Math.max(0.3, hit.distance - 0.3) : back.length();
+      }
+      const want = head.clone().add(back.normalize().multiplyScalar(w3.camDist));
+      w3.camera.position.lerp(want, 0.25);
+      w3.controls.target.lerp(head.clone().add(fwd.multiplyScalar(4)), 0.25);
+    }
   }
   w3.controls.update();
   w3.renderer.render(w3.scene, w3.camera);

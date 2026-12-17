@@ -1,6 +1,6 @@
 [package]
 name = "fragbox"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "Fragbox : clips de jeu, démos CS2, stats et replays"
 

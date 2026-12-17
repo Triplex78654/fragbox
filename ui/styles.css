@@ -421,7 +421,7 @@ button.map-tile:not(:disabled) { cursor: pointer; }
 .radar-box.three { aspect-ratio: 16 / 9; max-width: none; max-height: calc(100vh - 240px); }
 #view3d { position: absolute; inset: 0; }
 #view3d canvas { display: block; width: 100%; height: 100%; }
-.cam3d { position: absolute; left: 10px; top: 10px; }
+.cam3d { position: absolute; left: 10px; top: 10px; display: flex; gap: 6px; }
 .cam3d select { height: 34px; border-radius: 6px; border: 1px solid #343944; background: rgba(16,18,22,.85); padding: 0 8px; }
 .loading3d { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); background: #0E1013; }
 .prep3d { position: absolute; inset: 0; padding: 32px; display: flex; flex-direction: column; gap: 14px; justify-content: center; max-width: 620px; margin: 0 auto; }
