@@ -27,7 +27,7 @@ Fragbox reste dans la zone de notification quand tu fermes la fenêtre. Clic dro
 
 Fragbox vérifie les nouvelles versions au démarrage puis toutes les 3 heures. Quand il y en a une, un bouton « Mettre à jour » apparaît en bas à gauche : il télécharge la version, puis redémarre l'app pour l'installer. Tu peux aussi vérifier à la main dans Réglages, Application.
 
-Pour publier une version : augmente `version` dans `package.json` et pousse sur `main`. GitHub fabrique l'installateur et publie la version tout seul.
+Pour publier une version : augmente `version` dans `src-tauri/tauri.conf.json` et `src-tauri/Cargo.toml`, puis pousse sur `main`. GitHub fabrique l'installateur et publie la version tout seul.
 
 ## Premiers réglages
 
@@ -37,13 +37,15 @@ Pour publier une version : augmente `version` dans `package.json` et pousse sur 
 
 ## Développer
 
+Il faut [Rust](https://rustup.rs), Node.js et un `ffmpeg.exe` copié dans `src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe` (voir `tauri.yml`).
+
 ```bash
-npm install
-npm start          # lance l'app en mode développement
-npm run dist       # fabrique l'installateur et la version portable (Windows)
+cargo test -p fragbox-core --release   # tests du moteur
+npx @tauri-apps/cli@2 dev              # lance l'app en mode développement (Windows)
+npx @tauri-apps/cli@2 build            # fabrique l'installateur (Windows)
 ```
 
-Le workflow GitHub `.github/workflows/build.yml` fabrique l'installateur Windows à chaque version taguée `v*`.
+Le workflow GitHub `.github/workflows/tauri.yml` fabrique et publie l'installateur Windows à chaque changement du code sur `main`.
 
 ## Limites connues
 
